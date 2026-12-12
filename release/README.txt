@@ -21,6 +21,7 @@ Every start: Original or Enhanced
   its "hd" folder sits next to battlebeast.exe. It is made for the 1.0 OEM disc; with that disc
   Enhanced is greyed out until the pack is there. Other releases play Enhanced with the
   original art.
+  Download the HD texture pack: https://archive.org/details/bbhd-textures-pack
   The HD texture pack (BBHD-TexturesPack.zip) unzipped next to the exe looks like this:
       BattleBeast\battlebeast.exe
       BattleBeast\hd\pack\...

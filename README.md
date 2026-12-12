@@ -138,6 +138,8 @@ To skip the question, start the game with `battlebeast.exe --original` or
 > [!IMPORTANT]
 > The HD art is **not** part of this repository or its releases: it is the game's own artwork,
 > upscaled, so it is distributed separately as **`BBHD-TexturesPack.zip`** (about 4 GB).
+>
+> **[⬇️ Download the HD texture pack from the Internet Archive](https://archive.org/details/bbhd-textures-pack)**
 
 Unzip it so that its `hd` folder sits next to `battlebeast.exe`:
 
@@ -226,8 +228,8 @@ Your disc is the 1.0 OEM release and the HD texture pack isn't next to the game 
 the note under the buttons says which. Put the pack's `hd` folder next to `battlebeast.exe`.
 
 **Where do I get the HD texture pack?**
-It's distributed separately as `BBHD-TexturesPack.zip`, not on GitHub: it contains the game's own
-artwork (upscaled), which this repository never includes.
+From the [Internet Archive](https://archive.org/details/bbhd-textures-pack) (`BBHD-TexturesPack.zip`). It isn't on GitHub because it
+contains the game's own artwork (upscaled), which this repository never includes.
 
 **I have a different version of the game. Can I get HD art?**
 Not yet: the pack is made for the 1.0 OEM disc and only used with it. *Enhanced* still gives you
