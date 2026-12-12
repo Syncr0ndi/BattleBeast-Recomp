@@ -12,6 +12,7 @@
 #define C (a->c)
 
 unsigned host_time_ms(void);
+unsigned host_game_time_ms(void);
 int host_midi_open(void);
 void host_midi_short(unsigned msg);
 void host_midi_reset(void);
@@ -29,7 +30,7 @@ static MMTimer timers[16];
 static uint16_t next_timer_id = 1;
 static int in_callback;
 
-static void TimeGetTime(ApiCall *a) { ret_l(a, host_time_ms()); }
+static void TimeGetTime(ApiCall *a) { ret_l(a, host_game_time_ms()); }
 static void TimeSetEvent(ApiCall *a) {
     uint16_t delay = arg_w(a); arg_w(a); uint32_t fn = arg_l(a), user = arg_l(a); uint16_t ev = arg_w(a);
     for (int i = 0; i < 16; i++) if (!timers[i].used) {

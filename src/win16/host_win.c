@@ -1,4 +1,5 @@
 /* Host (Win32) helpers, kept apart so the API files can use the Win16 function names. */
+#include <stdint.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -46,6 +47,19 @@ void host_midi_short(unsigned msg) { if (host_midi) midiOutShortMsg(host_midi, m
 void host_midi_reset(void) { if (host_midi) midiOutReset(host_midi); }
 void host_midi_close(void) { if (host_midi) { midiOutReset(host_midi); midiOutClose(host_midi); host_midi = 0; } }
 unsigned host_time_ms(void) { return host_virtual_clock ? host_virtual_clock() : timeGetTime(); }
+
+/* The clock the game reads (timeGetTime): host time times host_game_speed (enhanced mode's game
+ * speed; 1.0 = original). Sound output keeps the host clock, so audio is never sped up or bent.
+ * Integrated piecewise, so the speed may change while running without the clock jumping. */
+double host_game_speed = 1.0;
+unsigned host_game_time_ms(void) {
+    static int init; static unsigned last; static double acc;
+    unsigned now = host_time_ms();
+    if (!init) { init = 1; last = now; acc = now; }
+    acc += (double)(unsigned)(now - last) * host_game_speed;
+    last = now;
+    return (unsigned)(uint64_t)acc;
+}
 
 /* ---------------------------------------------------------------- text (Win32 GDI renders, we blit) */
 static HFONT make_font(const unsigned char *lf) {

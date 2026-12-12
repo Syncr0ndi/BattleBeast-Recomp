@@ -192,8 +192,8 @@ static void GetProcAddress(ApiCall *a) {
     uint16_t h = arg_w(a); uint32_t np = arg_l(a);
     NEMod *m = win16_module_by_handle(h);
     if (!m) { ret_l(a, 0); return; }
-    if ((np >> 16) == 0) ret_l(a, ne_proc_address(m, (uint16_t)np));
-    else ret_l(a, ne_proc_by_name(m, x86_farptr(C, np)));
+    if ((np >> 16) == 0) ret_l(a, enh_proc_address(m, NULL, ne_proc_address(m, (uint16_t)np)));
+    else { const char *nm = x86_farptr(C, np); ret_l(a, enh_proc_address(m, nm, ne_proc_by_name(m, nm))); }
 }
 static void LoadLibrary(ApiCall *a) {
     const char *name = arg_p(a);
@@ -204,6 +204,7 @@ static void LoadLibrary(ApiCall *a) {
     NEMod *m = ne_load(nm);
     if (!m) { ret_w(a, 2); return; }                    /* file not found */
     if (W.nmods != before) {
+        for (int i = before; i < W.nmods; i++) enh_module_loaded(W.mods[i]);
         if (win16_modules_loaded) win16_modules_loaded();
         /* run LibEntry of the newly loaded DLL(s) on the caller's stack */
         X86 *c = C;

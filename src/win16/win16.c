@@ -18,7 +18,7 @@ void win16_dos(X86 *c);      /* dos.c */
 void win16_dpmi(X86 *c);     /* dos.c */
 
 static void return_thunk(X86 *c) { (void)c; }
-static void win16_sync(X86 *c) { (void)c; mm_poll(); }
+static void win16_sync(X86 *c) { (void)c; mm_poll(); enh_tick(); }
 
 void win16_init(X86 *c, const char *game_dir) {
     memset(&W, 0, sizeof W);
@@ -39,6 +39,7 @@ void win16_init(X86 *c, const char *game_dir) {
     api_gdi_register();
     api_mmsystem_register();
     api_misc_register();
+    enh_init();
 }
 
 static void trace_call(X86 *c, NEMod *m, int ord, const ApiName *n) {

@@ -9,6 +9,11 @@ void config_defaults(Config *c) {
     c->fullscreen = 0;
     c->smooth = 0;
     c->volume = 100;
+    c->enhanced = 0;
+    c->fight_speed = 130;
+    c->direction_delay = 60;
+    c->modern_keys = 1;
+    c->gamepad = 1;
 }
 
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
@@ -32,6 +37,11 @@ int config_load(Config *c, const char *path) {
         else if (!strcmp(k, "fullscreen")) c->fullscreen = n != 0;
         else if (!strcmp(k, "smooth")) c->smooth = n != 0;
         else if (!strcmp(k, "volume")) c->volume = clampi(n, 0, 200);
+        else if (!strcmp(k, "enhanced")) c->enhanced = n != 0;
+        else if (!strcmp(k, "fight_speed")) c->fight_speed = clampi(n, 100, 200);
+        else if (!strcmp(k, "direction_delay")) c->direction_delay = clampi(n, 1, 200);
+        else if (!strcmp(k, "modern_keys")) c->modern_keys = n != 0;
+        else if (!strcmp(k, "gamepad")) c->gamepad = n != 0;
     }
     fclose(f);
     return 1;
@@ -51,8 +61,20 @@ int config_save(const Config *c, const char *path) {
             "smooth = %d\n"
             "[sound]\n"
             "; game sound volume in percent (0-200): music, voices and effects\n"
-            "volume = %d\n",
-            c->window_scale, c->fullscreen, c->smooth, c->volume);
+            "volume = %d\n"
+            "[enhanced]\n"
+            "; 1 = switch on the changes below (0 = the original game, unchanged)\n"
+            "enhanced = %d\n"
+            "; speed of fights in percent (100-200); menus and cartoons keep their speed\n"
+            "fight_speed = %d\n"
+            "; ms the game waits after you let go of one of two direction keys (original 200)\n"
+            "direction_delay = %d\n"
+            "; 1 = in fights also WASD + J/K for player 1, arrows + numpad 1/2 for player 2\n"
+            "modern_keys = %d\n"
+            "; 1 = gamepad 1 plays player 1, gamepad 2 player 2 (in fights)\n"
+            "gamepad = %d\n",
+            c->window_scale, c->fullscreen, c->smooth, c->volume,
+            c->enhanced, c->fight_speed, c->direction_delay, c->modern_keys, c->gamepad);
     fclose(f);
     return 1;
 }

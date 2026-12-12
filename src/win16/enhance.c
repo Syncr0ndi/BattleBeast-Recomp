@@ -1,0 +1,170 @@
+/* Enhanced mode (optional, off by default): changes to how Battle Beast plays that the original
+ * didn't have. The faithful game is the default; battlebeast.ini [enhanced] switches these on.
+ *
+ * Facts about the game used here (Runtime Player 1.2 BEAST.EXE, fight plug-in BATTLE.DLL):
+ * - A fight is running while the player's fight message filter pointer, stored by the player's
+ *   export RT_039 at [0E3Ch] of its data segment, points into BATTLE.DLL's code (the plug-in
+ *   installs it at fight start and clears it at the end).
+ * - The plug-in's key table (written by KBD_SETKEY) is at BATTLE:[2FA2h]: per player 6 pairs of
+ *   (virtual key, action bits); bits 10h up, 20h down, 40h right, 80h left, 01h button 1,
+ *   02h button 2. Defaults: player 1 F V B C 1 2, player 2 arrows 9 0.
+ * - On releasing one of two held direction keys the plug-in waits 200 ms (BATTLE 1:310C
+ *   PUSH 00C8h, the timer that later calls KBD_TIMEOUT) before acting on the remaining one.
+ *
+ * What enhanced mode does, all at the Windows layer:
+ * - fight_speed: the clock the game reads runs faster during fights only (animation and moves
+ *   play faster; cutscenes keep their lip sync; sound output is never sped up).
+ * - direction_delay: shortens that 200 ms wait (patched in the loaded plug-in before it is
+ *   recompiled, after checking the original bytes).
+ * - modern_keys: during fights WASD+J/K (player 1) and arrows+numpad 1/2 (player 2) press the
+ *   keys the game has assigned to those actions (the game's own keys keep working).
+ * - gamepads: pad 1 plays player 1, pad 2 player 2, through the same assigned keys. */
+#include "win16.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+unsigned host_time_ms(void);
+
+EnhancedConfig enh = { 0, 1.3, 60, 1, 1 };
+static int hook_log;
+
+#define PLAYER_FILTER_PTR 0x0E3C      /* BEAST.EXE: RT_039's far pointer to the fight filter */
+#define BATTLE_KEYS       0x2FA2      /* BATTLE.DLL: KBD_SETKEY table */
+enum { A_UP = 0x10, A_DOWN = 0x20, A_RIGHT = 0x40, A_LEFT = 0x80, A_B1 = 0x01, A_B2 = 0x02 };
+static const uint8_t default_keys[2][6][2] = {
+    { { 'F', A_UP }, { 'V', A_DOWN }, { 'C', A_LEFT }, { 'B', A_RIGHT }, { '1', A_B1 }, { '2', A_B2 } },
+    { { 0x26, A_UP }, { 0x28, A_DOWN }, { 0x25, A_LEFT }, { 0x27, A_RIGHT }, { '9', A_B1 }, { '0', A_B2 } } };
+
+static NEMod *mod(NEMod **cache, const char *name) {
+    if (!*cache) *cache = win16_find_module(name);
+    return *cache;
+}
+static NEMod *player_mod(void) { static NEMod *m; return mod(&m, W16_GAME_MODULE); }
+static NEMod *battle_mod(void) { static NEMod *m; return mod(&m, "BATTLE"); }
+
+int enh_fight_active(void) {
+    NEMod *player = player_mod(), *battle = battle_mod();
+    if (!player || !battle || battle->nseg < 1) return 0;
+    uint32_t lin = (x86_sel_base(W.c, player->hinst) + PLAYER_FILTER_PTR) & X86_MEM_MASK;
+    uint16_t fsel = (uint16_t)(W.c->mem[lin + 2] | W.c->mem[lin + 3] << 8);
+    return fsel && (fsel | 7) == (battle->seg[1].sel | 7);
+}
+
+/* the plug-in's per-fighter state: ctx = BATTLE:[6038h], fighter p at ctx + 14h + p * 569h */
+#define BATTLE_CTX 0x6038
+static const uint8_t *fighter(int p) {
+    NEMod *b = battle_mod();
+    if (!b || !b->hinst) return NULL;
+    uint32_t base = x86_sel_base(W.c, b->hinst);
+    const uint8_t *m = W.c->mem;
+    uint16_t ctx = (uint16_t)(m[(base + BATTLE_CTX) & X86_MEM_MASK] | m[(base + BATTLE_CTX + 1) & X86_MEM_MASK] << 8);
+    if (!ctx) return NULL;
+    return m + ((base + ctx + 0x14 + p * 0x569) & X86_MEM_MASK);
+}
+
+/* the virtual key the game has assigned to `action` for player p (0/1) */
+static int game_key(int p, int action) {
+    NEMod *b = battle_mod();
+    if (b && b->hinst) {
+        const uint8_t *t = W.c->mem + ((x86_sel_base(W.c, b->hinst) + BATTLE_KEYS + p * 12) & X86_MEM_MASK);
+        for (int k = 0; k < 6; k++) if (t[k * 2 + 1] == action && t[k * 2]) return t[k * 2];
+    }
+    for (int k = 0; k < 6; k++) if (default_keys[p][k][1] == action) return default_keys[p][k][0];
+    return 0;
+}
+
+/* ---------------------------------------------------------------- loaded-code adjustments */
+void enh_module_loaded(NEMod *m) {
+    if (!enh.enabled || strcmp(m->name, "BATTLE") || m->nseg < 1) return;
+    if (enh.direction_delay_ms != 200) {
+        uint8_t *p = W.c->mem + ((x86_sel_base(W.c, m->seg[1].sel) + 0x310C) & X86_MEM_MASK);
+        if (p[0] == 0x68 && p[1] == 0xC8 && p[2] == 0x00) {
+            int ms = enh.direction_delay_ms < 1 ? 1 : enh.direction_delay_ms > 200 ? 200 : enh.direction_delay_ms;
+            p[1] = (uint8_t)ms; p[2] = 0;
+        } else fprintf(stderr, "[enh] BATTLE.DLL is not the expected version: direction delay unchanged\n");
+    }
+}
+
+/* ---------------------------------------------------------------- modern keys */
+static const struct { int vk, player, action; } modern[] = {
+    { 'W', 0, A_UP }, { 'S', 0, A_DOWN }, { 'A', 0, A_LEFT }, { 'D', 0, A_RIGHT }, { 'J', 0, A_B1 }, { 'K', 0, A_B2 },
+    { 0x61, 1, A_B1 }, { 0x62, 1, A_B2 },          /* numpad 1 / 2 (player 2 moves with the arrows) */
+};
+static int modern_down[256];                     /* host key -> game key it pressed (for the release) */
+
+void enh_key(int vk, int down, int scancode) {
+    vk &= 255;
+    if (!down && modern_down[vk]) {              /* release what the press sent, fight or not */
+        int gvk = modern_down[vk]; modern_down[vk] = 0;
+        user_input_key(gvk, 0, 0);
+        return;
+    }
+    if (down && enh.enabled && enh.modern_keys && enh_fight_active())
+        for (size_t i = 0; i < sizeof modern / sizeof *modern; i++)
+            if (modern[i].vk == vk) {
+                int gvk = game_key(modern[i].player, modern[i].action);
+                if (!gvk) break;
+                if (!modern_down[vk]) modern_down[vk] = gvk;
+                user_input_key(gvk, 1, 0);        /* repeats pass on like held keys do */
+                return;
+            }
+    user_input_key(vk, down, scancode);
+}
+
+/* ---------------------------------------------------------------- gamepads */
+static uint8_t pad_held[2][256];                  /* game keys held by each pad */
+static void pad_set(int p, int action, int on) {
+    int gvk = game_key(p, action);
+    if (!gvk) return;
+    if (on && !pad_held[p][gvk]) { pad_held[p][gvk] = 1; user_input_key(gvk, 1, 0); }
+    else if (!on && pad_held[p][gvk]) { pad_held[p][gvk] = 0; user_input_key(gvk, 0, 0); }
+}
+/* pad p (0/1): directions and buttons as a bit set of actions; called on every pad change */
+void enh_pad(int p, unsigned actions) {
+    if (p < 0 || p > 1 || !enh.gamepad) return;
+    static unsigned last[2];
+    if (!enh_fight_active()) actions = 0;         /* pads play fights; menus use the mouse */
+    unsigned ch = actions ^ last[p];
+    last[p] = actions;
+    static const int order[] = { A_UP, A_DOWN, A_LEFT, A_RIGHT, A_B1, A_B2 };
+    for (int i = 0; i < 6; i++) if (ch & order[i]) pad_set(p, order[i], (actions & order[i]) != 0);
+}
+
+/* ---------------------------------------------------------------- every sync point */
+void enh_tick(void) {
+    static int was;
+    int f = enh_fight_active();
+    if (f != was) {
+        if (hook_log) fprintf(stderr, "[enh] %u fight %s\n", host_time_ms(), f ? "starts" : "ends");
+        if (!f) { enh_pad(0, 0); enh_pad(1, 0); }
+        was = f;
+    }
+    host_game_speed = enh.enabled && f ? enh.fight_speed : 1.0;
+    if (hook_log && f) {                  /* player state changes (research aid) */
+        static uint8_t last[2][4];
+        for (int p = 0; p < 2; p++) {
+            const uint8_t *ps = fighter(p);
+            if (!ps) break;
+            uint8_t now4[4] = { ps[0x4f], ps[0x50], ps[0x68], (uint8_t)(ps[0x52] | ps[0x53]) };
+            if (memcmp(now4, last[p], 4)) {
+                fprintf(stderr, "[enh] %u P%d mode %d accept %d queued %d seq %d\n", host_time_ms(), p + 1,
+                        now4[0], now4[1], now4[2], now4[3]);
+                memcpy(last[p], now4, 4);
+            }
+        }
+    }
+}
+
+uint32_t enh_proc_address(NEMod *m, const char *name, uint32_t addr) {
+    if (hook_log) fprintf(stderr, "[enh] %u GetProcAddress %s.%s = %04X:%04X\n", host_time_ms(), m->name,
+                          name ? name : "#", addr >> 16, addr & 0xFFFF);
+    return addr;
+}
+
+void enh_init(void) {
+    hook_log = getenv("BEAST_HOOKLOG") != NULL;
+    if (getenv("BEAST_ENHANCED")) enh.enabled = atoi(getenv("BEAST_ENHANCED")) != 0;
+    if (getenv("BEAST_FIGHT_SPEED")) enh.fight_speed = atof(getenv("BEAST_FIGHT_SPEED"));
+    if (getenv("BEAST_DIRECTION_DELAY")) enh.direction_delay_ms = atoi(getenv("BEAST_DIRECTION_DELAY"));
+}

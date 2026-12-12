@@ -24,6 +24,9 @@ static unsigned shot_n;
 static uint32_t frame_digest;
 static unsigned max_frames;
 static X86 *cpu;
+static int frame_log;
+static unsigned input_t0;
+extern unsigned host_time_ms(void);
 
 /* headless presentation: digest of every frame, PNG every N frames */
 static void present(void) {
@@ -34,6 +37,13 @@ static void present(void) {
     if (getenv("BEAST_DIGESTS") && g_frames % 25 == 0)
         printf("frame %5u digest %08X insns %llu interp %llu\n", g_frames, h, (unsigned long long)cpu->insns,
                (unsigned long long)cpu->interp_insns);
+    if (frame_log) {        /* BEAST_FRAMELOG=1 [BEAST_FRAMELOG_RECT="x0 y0 x1 y1"]: game time of every frame */
+        static int rx0 = 0, ry0 = 0, rx1 = SCREEN_W, ry1 = SCREEN_H, rinit;
+        if (!rinit) { rinit = 1; const char *r = getenv("BEAST_FRAMELOG_RECT"); if (r) sscanf(r, "%d %d %d %d", &rx0, &ry0, &rx1, &ry1); }
+        uint32_t rh = 2166136261u;
+        for (int y = ry0; y < ry1; y++) for (int x = rx0; x < rx1; x++) rh = (rh ^ g_screen.px[y * SCREEN_W + x]) * 16777619u;
+        printf("F %u %u %08X %08X\n", g_frames, host_time_ms() - input_t0, h, rh);
+    }
     if (max_frames && g_frames + 1 >= max_frames) cpu->stop = 1;
     if (shots_dir && (shot_n++ % (unsigned)shot_every) == 0) {
         static uint32_t argb[SCREEN_W * SCREEN_H];
@@ -142,14 +152,16 @@ static void pump(void) {
         if (sscanf(input_script, " %u:%15s%n", &ms, cmd, &used) < 2) { input_script = NULL; return; }
         if (now < ms) { input_next = ms; return; }
         const char *p = input_script + used;
-        if (!strcmp(cmd, "click") || !strcmp(cmd, "move")) sscanf(p, " %d %d%n", &x, &y, &extra);
+        if (!strcmp(cmd, "click") || !strcmp(cmd, "move") || !strcmp(cmd, "pad")) sscanf(p, " %d %d%n", &x, &y, &extra);
         else sscanf(p, " %d%n", &x, &extra);
         p += extra;
+        if (frame_log) printf("I %u %s %d\n", now, cmd, x);
         if (!strcmp(cmd, "move")) user_input_mouse(x, y, 0, 0);
         else if (!strcmp(cmd, "click")) { user_input_mouse(x, y, 0, 0); user_input_mouse(x, y, 1, 0); user_input_mouse(x, y, 0, 1); }
-        else if (!strcmp(cmd, "down")) user_input_key(x, 1, 0);
-        else if (!strcmp(cmd, "up")) user_input_key(x, 0, 0);
-        else if (!strcmp(cmd, "key")) { user_input_key(x, 1, 0); user_input_key(x, 0, 0); }
+        else if (!strcmp(cmd, "down")) enh_key(x, 1, 0);
+        else if (!strcmp(cmd, "up")) enh_key(x, 0, 0);
+        else if (!strcmp(cmd, "key")) { enh_key(x, 1, 0); enh_key(x, 0, 0); }
+        else if (!strcmp(cmd, "pad")) enh_pad(x, (unsigned)y);         /* pad <0|1> <action bits, decimal> */
         else if (!strcmp(cmd, "close")) { printf("close requested at %u ms\n", now); user_request_close(); }
         while (*p == ' ' || *p == ';') p++;
         input_script = p;
@@ -176,6 +188,8 @@ int main(int argc, char **argv) {
     cpu = c;
     if (getenv("BEAST_DETERMINISTIC")) host_virtual_clock = virtual_clock;
     if (getenv("BEAST_FRAMES")) max_frames = (unsigned)atoi(getenv("BEAST_FRAMES"));
+    frame_log = getenv("BEAST_FRAMELOG") != NULL;
+    if (getenv("BEAST_GAMESPEED")) host_game_speed = atof(getenv("BEAST_GAMESPEED"));
     c->cycles = 20000;
 
     win16_init(c, argv[1]);

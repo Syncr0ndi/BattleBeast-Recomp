@@ -52,6 +52,23 @@ static inline void ret_l(ApiCall *a, uint32_t v) { a->c->r[X86_AX].w = (uint16_t
 void win16_register(const char *module, const char *name, ApiFn fn);
 typedef struct { const char *name; ApiFn fn; } ApiReg;
 void win16_register_all(const char *module, const ApiReg *regs);
+/* far address the game can call that runs a port function (see ne_load.c) */
+uint32_t win16_host_proc(const char *name, int argbytes, ApiFn fn);
+
+/* ---------------------------------------------------------------- enhanced mode (enhance.c) */
+typedef struct {
+    int enabled;               /* 0 = the original game, unchanged */
+    double fight_speed;        /* game clock speed during fights (1.0 = original) */
+    int direction_delay_ms;    /* wait after releasing one of two direction keys (original 200) */
+    int modern_keys;           /* WASD+J/K and arrows+numpad 1/2 during fights */
+    int gamepad;               /* pads 1/2 play players 1/2 in fights */
+} EnhancedConfig;
+extern EnhancedConfig enh;
+void enh_init(void);
+void enh_tick(void);
+int enh_fight_active(void);
+void enh_key(int vk, int down, int scancode);   /* host keyboard -> game (remaps in fights) */
+void enh_pad(int pad, unsigned actions);       /* pad state: 10h up 20h down 40h right 80h left 01h/02h buttons */
 
 /* ---------------------------------------------------------------- memory (w16_mem.c) */
 enum { GMEM_FIXED = 0, GMEM_MOVEABLE = 2, GMEM_ZEROINIT = 0x40, GMEM_DDESHARE = 0x2000 };
@@ -101,6 +118,8 @@ typedef struct {
     ApiFn *handlers; const ApiName **api; int max_ord;
     int usage;
 } NEMod;
+uint32_t enh_proc_address(NEMod *m, const char *name, uint32_t addr);   /* GetProcAddress hook */
+void enh_module_loaded(NEMod *m);             /* a game DLL was loaded at run time (before recompiling) */
 
 typedef struct {
     X86 *c;
@@ -164,6 +183,8 @@ void mm_poll(void);
 
 /* host file names */
 int win16_host_path(const char *dos_path, char *out, size_t size);   /* 0 = ok */
+extern double host_game_speed;          /* enhanced mode: speed of the clock the game reads (1.0 = original) */
+unsigned host_game_time_ms(void);
 
 /* API module registrations */
 void api_kernel_register(void);

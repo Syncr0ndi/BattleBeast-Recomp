@@ -64,6 +64,20 @@ NEMod *win16_system_module(const char *name) {
     return m;
 }
 
+/* A far address (sel:ordinal in the HOSTPROC thunk module) that runs `fn` when the game calls it
+ * with `argbytes` bytes of Pascal arguments: lets the port hand the game its own procedures, e.g.
+ * a wrapper around one the game asked for with GetProcAddress. */
+uint32_t win16_host_proc(const char *name, int argbytes, ApiFn fn) {
+    NEMod *m = win16_system_module("HOSTPROC");
+    int o = m->max_ord + 1;
+    m->handlers = realloc(m->handlers, (size_t)(o + 1) * sizeof(ApiFn));
+    m->api = realloc(m->api, (size_t)(o + 1) * sizeof(ApiName *));
+    ApiName *n = calloc(1, sizeof *n);
+    n->ordinal = (uint16_t)o; n->argbytes = (int16_t)argbytes; n->name = name; n->args = "";
+    m->api[o] = n; m->handlers[o] = fn; m->max_ord = o;
+    return ((uint32_t)m->thunk_sel << 16) | (uint16_t)o;
+}
+
 void win16_register(const char *module, const char *name, ApiFn fn) {
     NEMod *m = win16_system_module(module);
     for (int o = 0; o <= m->max_ord; o++)

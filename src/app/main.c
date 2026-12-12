@@ -119,8 +119,46 @@ static int pc_scancode(SDL_Scancode sc) {
 
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 
+/* gamepads (enhanced mode): pad slots 0/1 = players 1/2, in the order the pads were connected.
+ * D-pad or left stick = directions, A = button 1, B = button 2, Y = block (button 1 + down),
+ * X = button 1 + button 2. */
+static SDL_GameController *pads[2];
+static void pad_update(int slot) {
+    SDL_GameController *g = pads[slot];
+    if (!g) { enh_pad(slot, 0); return; }
+    unsigned a = 0;
+    int lx = SDL_GameControllerGetAxis(g, SDL_CONTROLLER_AXIS_LEFTX), ly = SDL_GameControllerGetAxis(g, SDL_CONTROLLER_AXIS_LEFTY);
+    if (SDL_GameControllerGetButton(g, SDL_CONTROLLER_BUTTON_DPAD_UP) || ly < -16000) a |= 0x10;
+    if (SDL_GameControllerGetButton(g, SDL_CONTROLLER_BUTTON_DPAD_DOWN) || ly > 16000) a |= 0x20;
+    if (SDL_GameControllerGetButton(g, SDL_CONTROLLER_BUTTON_DPAD_RIGHT) || lx > 16000) a |= 0x40;
+    if (SDL_GameControllerGetButton(g, SDL_CONTROLLER_BUTTON_DPAD_LEFT) || lx < -16000) a |= 0x80;
+    if (SDL_GameControllerGetButton(g, SDL_CONTROLLER_BUTTON_A)) a |= 0x01;
+    if (SDL_GameControllerGetButton(g, SDL_CONTROLLER_BUTTON_B)) a |= 0x02;
+    if (SDL_GameControllerGetButton(g, SDL_CONTROLLER_BUTTON_X)) a |= 0x03;
+    if (SDL_GameControllerGetButton(g, SDL_CONTROLLER_BUTTON_Y)) a |= 0x21;
+    enh_pad(slot, a);
+}
+static int pad_slot(SDL_JoystickID id) {
+    for (int i = 0; i < 2; i++)
+        if (pads[i] && SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pads[i])) == id) return i;
+    return -1;
+}
+
 static void handle(const SDL_Event *e) {
     switch (e->type) {
+    case SDL_CONTROLLERDEVICEADDED:
+        for (int i = 0; i < 2; i++) if (!pads[i]) { pads[i] = SDL_GameControllerOpen(e->cdevice.which); break; }
+        break;
+    case SDL_CONTROLLERDEVICEREMOVED: {
+        int s = pad_slot(e->cdevice.which);
+        if (s >= 0) { SDL_GameControllerClose(pads[s]); pads[s] = NULL; pad_update(s); }
+        break;
+    }
+    case SDL_CONTROLLERBUTTONDOWN: case SDL_CONTROLLERBUTTONUP: case SDL_CONTROLLERAXISMOTION: {
+        int s = pad_slot(e->type == SDL_CONTROLLERAXISMOTION ? e->caxis.which : e->cbutton.which);
+        if (s >= 0) pad_update(s);
+        break;
+    }
     case SDL_QUIT:
         if (!close_requested_at) { close_requested_at = SDL_GetTicks(); user_request_close(); }
         break;
@@ -147,7 +185,7 @@ static void handle(const SDL_Event *e) {
         if (k == SDLK_RETURN && alt_down) { if (down && !e->key.repeat) toggle_fullscreen(); break; }
         int vk = vk_of(k, e->key.keysym.scancode);
         /* WM_CHAR comes from the game's own TranslateMessage call, as on Windows */
-        if (vk) user_input_key(vk, down, pc_scancode(e->key.keysym.scancode));
+        if (vk) enh_key(vk, down, pc_scancode(e->key.keysym.scancode));
         break;
     }
     }
@@ -333,7 +371,7 @@ static void on_fatal(const char *report) {
 
 int main(int argc, char **argv) {
     SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
-    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_TIMER) != 0) {
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_TIMER | SDL_INIT_GAMECONTROLLER) != 0) {
         fprintf(stderr, "SDL_Init: %s\n", SDL_GetError()); return 1;
     }
     char *base = SDL_GetBasePath();
@@ -386,6 +424,8 @@ int main(int argc, char **argv) {
     cpu = c;
     x87_init(c);
     c->cycles = 20000;
+    enh.enabled = cfg.enhanced; enh.fight_speed = cfg.fight_speed / 100.0;
+    enh.direction_delay_ms = cfg.direction_delay; enh.modern_keys = cfg.modern_keys; enh.gamepad = cfg.gamepad;
     win16_init(c, game_dir);
     user_host.pump = pump;
     user_host.present = present;
