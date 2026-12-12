@@ -482,9 +482,12 @@ int main(int argc, char **argv) {
             snprintf(hd.dir, sizeof hd.dir, "%s", cfg.hd_folder);
         else snprintf(hd.dir, sizeof hd.dir, "%s%s", base, cfg.hd_folder);
         hd.cache_mb = cfg.hd_cache_mb;
-        char probe[700]; snprintf(probe, sizeof probe, "%s/upscaled", hd.dir);
-        DWORD at = GetFileAttributesA(probe);
-        if (at == INVALID_FILE_ATTRIBUTES || !(at & FILE_ATTRIBUTE_DIRECTORY)) {
+        /* the pack is what the game uses; upscaled\ (the PNGs) is only needed to build it */
+        char probe[700], probe2[700];
+        snprintf(probe, sizeof probe, "%s/pack", hd.dir); snprintf(probe2, sizeof probe2, "%s/upscaled", hd.dir);
+        DWORD at = GetFileAttributesA(probe), at2 = GetFileAttributesA(probe2);
+        if ((at == INVALID_FILE_ATTRIBUTES || !(at & FILE_ATTRIBUTE_DIRECTORY)) &&
+            (at2 == INVALID_FILE_ATTRIBUTES || !(at2 & FILE_ATTRIBUTE_DIRECTORY))) {
             fprintf(stderr, "HD art not found in %s: playing without it\n", hd.dir);
             hd.enabled = 0;
         }
