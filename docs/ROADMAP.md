@@ -22,7 +22,8 @@ The faithful port stays the default; an `enhanced` section in `battlebeast.ini` 
 1. **Responsive input:** a shorter combination window (the game waits up to 200 ms after each key
    to see whether a second one follows), and buffered moves so a press during an animation isn't
    lost.
-2. **Modern controls:** WASD + J/K for player 1, arrows + numpad for player 2, configurable.
+2. **Modern controls** (done): in fights W A S D + G H for player 1, the arrows + K L for player 2,
+   P to pause; the original fight keys are unused while this is on.
 3. **Gamepads** through SDL (XInput/PlayStation/generic) for both players.
 4. **Dedicated move keys:** single keys or pad buttons for block, uppercut, special moves.
 5. **Smoother motion:** 60 fps presentation with sprites gliding between positions (the

@@ -16,8 +16,8 @@
  *   play faster; cutscenes keep their lip sync; sound output is never sped up).
  * - direction_delay: shortens that 200 ms wait (patched in the loaded plug-in before it is
  *   recompiled, after checking the original bytes).
- * - modern_keys: during fights WASD+J/K (player 1) and arrows+numpad 1/2 (player 2) press the
- *   keys the game has assigned to those actions (the game's own keys keep working).
+ * - modern_keys: during fights WASD+G/H (player 1), arrows+K/L (player 2) and P (pause) press
+ *   the keys the game has assigned to those actions; the game's own fight keys are unused.
  * - gamepads: pad 1 plays player 1, pad 2 player 2, through the same assigned keys. */
 #include "win16.h"
 #include <stdio.h>
@@ -139,41 +139,50 @@ void enh_module_loaded(NEMod *m) {
     }
 }
 
-/* ---------------------------------------------------------------- modern keys */
+/* ---------------------------------------------------------------- modern keys
+ * During fights the keyboard has one fixed layout: player 1 W A S D + G H, player 2 the arrows +
+ * K L, and P pauses (many keyboards have no Pause key). Each press is sent as the key the game has
+ * assigned to that action, so the game's key setup still decides what it means, while the keys
+ * it had assigned themselves (F V C B 1 2 9 0 by default) do nothing in a fight. Outside fights
+ * every key is passed on unchanged (names, menus, Esc, volume keys). */
+#define VK_PAUSE_KEY 0x13
 static const struct { int vk, player, action; } modern[] = {
-    { 'W', 0, A_UP }, { 'S', 0, A_DOWN }, { 'A', 0, A_LEFT }, { 'D', 0, A_RIGHT }, { 'J', 0, A_B1 }, { 'K', 0, A_B2 },
-    { 0x61, 1, A_B1 }, { 0x62, 1, A_B2 },          /* numpad 1 / 2 (player 2 moves with the arrows) */
+    { 'W', 0, A_UP }, { 'S', 0, A_DOWN }, { 'A', 0, A_LEFT }, { 'D', 0, A_RIGHT }, { 'G', 0, A_B1 }, { 'H', 0, A_B2 },
+    { 0x26, 1, A_UP }, { 0x28, 1, A_DOWN }, { 0x25, 1, A_LEFT }, { 0x27, 1, A_RIGHT }, { 'K', 1, A_B1 }, { 'L', 1, A_B2 },
+    { 'P', -1, VK_PAUSE_KEY },
 };
 static int modern_down[256];                     /* host key -> game key it pressed (for the release) */
+static uint8_t swallowed[256];                   /* host keys held down that were not passed on */
 
 static uint8_t key_held[256];
-static void enh_key_route(int vk, int down, int scancode);
+static int enh_key_route(int vk, int down, int scancode);
 void enh_key(int vk, int down, int scancode) {
     vk &= 255;
     int fresh = down && !key_held[vk];
     key_held[vk] = (uint8_t)(down != 0);
-    int gvk = vk;                                   /* the game key this press becomes */
-    for (size_t i = 0; i < sizeof modern / sizeof *modern; i++)
-        if (modern[i].vk == vk && enh.enabled && enh.modern_keys) gvk = game_key(modern[i].player, modern[i].action);
-    enh_key_route(vk, down, scancode);
-    if (fresh && enh_fight_active() && (key_action(gvk) & 0xF0)) snap_sprites();   /* after the key is queued */
+    int gvk = enh_key_route(vk, down, scancode);    /* the game key this press became, 0 if none */
+    if (fresh && gvk && enh_fight_active() && (key_action(gvk) & 0xF0)) snap_sprites();   /* after the key is queued */
 }
-static void enh_key_route(int vk, int down, int scancode) {
+static int enh_key_route(int vk, int down, int scancode) {
     if (!down && modern_down[vk]) {              /* release what the press sent, fight or not */
         int gvk = modern_down[vk]; modern_down[vk] = 0;
         user_input_key(gvk, 0, 0);
-        return;
+        return gvk;
     }
-    if (down && enh.enabled && enh.modern_keys && enh_fight_active())
+    if (!down && swallowed[vk]) { swallowed[vk] = 0; return 0; }
+    if (down && enh.enabled && enh.modern_keys && enh_fight_active()) {
         for (size_t i = 0; i < sizeof modern / sizeof *modern; i++)
             if (modern[i].vk == vk) {
-                int gvk = game_key(modern[i].player, modern[i].action);
+                int gvk = modern[i].player < 0 ? modern[i].action : game_key(modern[i].player, modern[i].action);
                 if (!gvk) break;
                 if (!modern_down[vk]) modern_down[vk] = gvk;
                 user_input_key(gvk, 1, 0);        /* repeats pass on like held keys do */
-                return;
+                return gvk;
             }
+        if (key_action(vk)) { swallowed[vk] = 1; return 0; }   /* an original fight key: unused now */
+    }
     user_input_key(vk, down, scancode);
+    return vk;
 }
 
 /* ---------------------------------------------------------------- gamepads */
