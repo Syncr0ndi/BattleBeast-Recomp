@@ -204,6 +204,7 @@ static void LoadLibrary(ApiCall *a) {
     NEMod *m = ne_load(nm);
     if (!m) { ret_w(a, 2); return; }                    /* file not found */
     if (W.nmods != before) {
+        if (win16_modules_loaded) win16_modules_loaded();
         /* run LibEntry of the newly loaded DLL(s) on the caller's stack */
         X86 *c = C;
         uint16_t sds = c->sreg[X86_DS], ses = c->sreg[X86_ES];

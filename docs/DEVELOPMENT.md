@@ -4,7 +4,7 @@
 
 - Windows 10/11, [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw) (clang, UCRT), CMake ≥ 3.20, Ninja
 - Python 3.12 with Pillow (analysis tools and checks only)
-- Your own copy of the game: the disc image, or its `HIPPOHOP` folder (never committed; `.gitignore`
+- Your own copy of the game: the disc image, or its `BEAST` folder (never committed; `.gitignore`
   blocks `*.iso`, `BEAST_HOP/`, `assets/` and `build/`)
 
 ## Build
@@ -23,7 +23,7 @@ CMake downloads SDL2 2.30.9 (linked statically) and TinyCC (built as `libtcc.dll
 | `out/beast_alu_test.exe` | checks the CPU helpers against the host processor |
 
 Set up a game folder once: `out/battlebeast.exe --setup <disc.iso>` writes `out/assets/battlebeast`
-(or use any folder holding the disc's `HIPPOHOP` files).
+(or use any folder holding the disc's `BEAST` files).
 
 ## Analysis tools
 
@@ -75,7 +75,7 @@ Every checkpoint (screen digest and instruction count) must match.
 python tools/make_release.py <game folder> v0.1.0-beta
 ```
 
-Builds `dist/HippoHop-<version>/` and `dist/hippohop-<version>-windows-x64.zip`, and fails if any release
+Builds `dist/BattleBeast-<version>/` and `dist/battlebeast-<version>-windows-x64.zip`, and fails if any release
 file contains a byte sequence from the game's files or a personal path. Then test the zip like a
 downloader: unpack it into an empty folder and run it with `PATH` limited to `C:\Windows`.
 

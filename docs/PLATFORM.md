@@ -87,8 +87,24 @@ functions**. HippoHop-Recomp's Win16 layer implements all but **7**, all simple:
 
 MMSYSTEM usage is **identical** to Hippo Hop's (waveOut, midiOut, aux, joystick, mmio,
 `timeSetEvent`/`timeGetTime`, `mciSendCommand`). The readme talks about MIDI music and separate
-MIDI/WAV volume keys; Hippo Hop's music turned out to be wave audio, so the API trace in phase 9
-decides whether Battle Beast plays MIDI.
+MIDI/WAV volume keys, but the API trace of the opening shows wave audio only (one `waveOut`
+device, 22,050 Hz mono 16-bit, 8 buffers streamed); `midiOut` is queried and never opened, as in
+Hippo Hop. Later scenes have not been traced for MIDI yet.
+
+## Behaviour seen in the port (phases 7–11)
+
+- **Settings read** (`7THLEVEL.INI`): `[Battle Beast]` `Mode640`, `LoMem`, `Debug`, `AltTab`,
+  `MaxJoySticks`, and written back `PatSequence`, `PatTime1/2`, `PatIdle`, `Vignette`,
+  `PatWinLose`, `Megan`; `[audio]` and `[utils]` as in Hippo Hop; `[Input]` `Timeout`.
+- **First start:** 7th Level logo, animated title, then a long animated story (about 3½ minutes),
+  the city newspaper, the Powerizer room, the map and a **computer-vs-computer demo fight**.
+  **Esc during the opening quits the program** (the player's normal exit path, not a crash); a
+  click or Space does not skip it.
+- **`BATTLE.DLL`** is loaded with `LoadLibrary` before the demo fight; its code is recompiled at
+  that moment.
+- **A freed selector in ES/FS:** the Audio library's mixer (BEASTA02 1:41B9) restores the caller's
+  FS and ES, which may still hold a sound buffer the game has just freed; Windows 3.1 tolerated
+  it. The port loads the null selector instead (it is never used afterwards).
 
 **Remote play only** (`NETGAME`, `NET_BIOS`, `NET_MODM`) adds 23 more: serial ports (`OpenComm`,
 `ReadComm`, `WriteComm`, `SetCommState`, `BuildCommDCB`, `EnableCommNotification`, …),

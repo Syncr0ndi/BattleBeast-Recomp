@@ -1,7 +1,7 @@
 """Build the release folder and zip, and check it ships nothing it shouldn't.
 
 Usage: python tools/make_release.py <game folder for the scan> [version]
-  -> dist/HippoHop-<version>/ and dist/hippohop-<version>-windows-x64.zip
+  -> dist/BattleBeast-<version>/ and dist/battlebeast-<version>-windows-x64.zip
 
 Checks (the release fails if any is found):
   * game bytes: 24-byte high-variety windows from every file of the player's game folder must not
@@ -61,7 +61,7 @@ def allowed(w, blob, at):
 def main():
     game = sys.argv[1]
     version = sys.argv[2] if len(sys.argv) > 2 else "test"
-    dist = os.path.join(ROOT, "dist", f"HippoHop-{version}")
+    dist = os.path.join(ROOT, "dist", f"BattleBeast-{version}")
     shutil.rmtree(dist, ignore_errors=True)
     os.makedirs(dist)
     for src, dst in FILES:
@@ -93,10 +93,10 @@ def main():
     if bad:
         raise SystemExit(1)
 
-    zpath = os.path.join(ROOT, "dist", f"hippohop-{version}-windows-x64.zip")
+    zpath = os.path.join(ROOT, "dist", f"battlebeast-{version}-windows-x64.zip")
     with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
         for _, dst in FILES:
-            z.write(os.path.join(dist, dst), f"HippoHop/{dst}")
+            z.write(os.path.join(dist, dst), f"BattleBeast/{dst}")
     print("release:", zpath, os.path.getsize(zpath) // 1024, "KB")
 
 

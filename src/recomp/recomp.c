@@ -54,19 +54,42 @@ void recomp_report(X86 *c) {
     x86_interp_profile_dump();
 }
 
+static uint8_t compiled[X86_LDT_SIZE];     /* selector index -> segment already recompiled */
+static int compile_loaded(X86 *c, char *err, size_t errlen);
+
+/* LoadLibrary hook: recompile the code segments of modules the game has just loaded */
+static void on_modules_loaded(void) {
+    char err[4096];
+    if (!compile_loaded(W.c, err, sizeof err))
+        fprintf(stderr, "[recomp] modules loaded at run time stay interpreted: %s\n", err);
+}
+
 int recomp_prepare(X86 *c, char *err, size_t errlen) {
     if (err && errlen) err[0] = 0;
     if (getenv("BEAST_INTERP")) return 1;
+    win16_modules_loaded = on_modules_loaded;
+    return compile_loaded(c, err, errlen);
+}
+
+/* recompile every mapped code segment that is loaded and not compiled yet; 1 = ok or nothing new */
+static int compile_loaded(X86 *c, char *err, size_t errlen) {
+    if (err && errlen) err[0] = 0;
     clock_t t0 = clock();
     GenSeg segs[64]; int n = 0;
     for (int i = 0; i < game_map_count && n < 64; i++) {
         NEMod *m = win16_find_module(game_map[i].module);
         if (!m || game_map[i].seg > m->nseg) continue;
         uint16_t sel = m->seg[game_map[i].seg].sel;
-        if (!sel) continue;
+        if (!sel || compiled[sel >> 3]) continue;
         segs[n].sel = sel; segs[n].map = &game_map[i]; n++;
     }
-    if (!n) { snprintf(err, errlen, "no game code segments found"); return 0; }
+    static int calls;
+    if (!n) {
+        if (calls++ == 0) { snprintf(err, errlen, "no game code segments found"); return 0; }
+        return 1;                  /* a run-time load with nothing new to compile */
+    }
+    calls++;
+    for (int i = 0; i < n; i++) compiled[segs[i].sel >> 3] = 1;
     static GenStats st;
     size_t len;
     char *src = x86gen_build(c, segs, n, &st, &len);

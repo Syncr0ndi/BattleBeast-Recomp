@@ -120,6 +120,9 @@ extern Win16 W;
 NEMod *win16_system_module(const char *name);        /* KERNEL, USER, ... (created on demand) */
 NEMod *win16_find_module(const char *name);
 NEMod *ne_load(const char *name);                    /* load a game module + its game DLLs */
+/* called by LoadLibrary after new game modules are loaded, before any of their code runs
+ * (the recompiler compiles them: BATTLE.DLL is loaded by the running game) */
+extern void (*win16_modules_loaded)(void);
 int ne_init_dlls(void);                              /* run LibEntry of every loaded DLL */
 void ne_start_exe(NEMod *m, const char *cmdline);    /* set up registers for the EXE entry */
 uint32_t ne_proc_address(NEMod *m, uint16_t ordinal); /* sel:off or 0 */

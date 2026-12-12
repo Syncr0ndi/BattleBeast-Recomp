@@ -1,5 +1,5 @@
 /* First-run setup window (Win32 GDI): welcome -> pick the disc image -> copy with progress ->
- * "All set" -> Play. Drawn by hand: jungle-and-water background, the project's pixel logo,
+ * "All set" -> Play. Drawn by hand: night-city background, the project's pixel logo,
  * Segoe UI text, rounded buttons with hover states. Scales with the monitor's DPI.
  *
  * Test aids: BEAST_LAUNCHER_SHOTS=dir renders every screen to PNGs and quits;
@@ -70,6 +70,11 @@ static void round_rect(HDC dc, RECT r, int rad, COLORREF fillc, COLORREF edge) {
 /* ---------------------------------------------------------------- pixel logo (as docs/images/logo.svg) */
 static const char *glyph(char ch) {
     switch (ch) {
+    case 'A': return "01110100011000111111100011000110001";
+    case 'B': return "11110100011000111110100011000111110";
+    case 'L': return "10000100001000010000100001000011111";
+    case 'S': return "01111100001000001110000010000111110";
+    case 'T': return "11111001000010000100001000010000100";
     case 'H': return "10001100011000111111100011000110001";
     case 'I': return "11111001000010000100001000010011111";
     case 'P': return "11110100011000111110100001000010000";
@@ -117,10 +122,27 @@ static void pixel_word(HDC dc, const char *text, int y, int cell, const unsigned
         }
     }
 }
-static void leaf(HDC dc, int x, int y, int s, int flip) {
-    static const char *pat[6] = { "00110", "01111", "11111", "11110", "01100", "10000" };
-    for (int r = 0; r < 6; r++) for (int c = 0; c < 5; c++)
-        if (pat[r][c] == '1') { int cc = flip ? 4 - c : c; fill(dc, S(x + cc * s), S(y + r * s), S(x + cc * s + s), S(y + r * s + s), rgb(0x3FAE4A)); }
+/* a pixel moon (radius r cells of size s) and a city skyline along the bottom */
+static void moon(HDC dc, int cx, int cy, int r, int s) {
+    for (int y = -r; y <= r; y++) for (int x = -r; x <= r; x++) {
+        if (x * x + y * y > r * r) continue;
+        unsigned c = (x + 2) * (x + 2) + (y - 1) * (y - 1) < 3 ? 0xD9CC9A : x + y > r / 2 ? 0xE8DDB0 : 0xFFF4CC;
+        fill(dc, S(cx + x * s), S(cy + y * s), S(cx + x * s + s), S(cy + y * s + s), rgb(c));
+    }
+}
+static void skyline(HDC dc, int ground) {
+    static const struct { short x, w, h; } b[] = {
+        { 0, 46, 40 }, { 40, 30, 74 }, { 66, 52, 30 }, { 112, 24, 88 }, { 132, 58, 52 }, { 186, 36, 22 },
+        { 218, 28, 80 }, { 242, 64, 36 }, { 300, 32, 66 }, { 328, 50, 26 }, { 374, 26, 92 }, { 396, 60, 44 },
+        { 452, 34, 70 }, { 482, 48, 30 }, { 526, 30, 62 }, { 552, 48, 120 } };
+    for (size_t i = 0; i < sizeof b / sizeof *b; i++) {
+        int x0 = b[i].x, x1 = b[i].x + b[i].w, y0 = ground - b[i].h;
+        fill(dc, S(x0), S(y0), S(x1), S(ground), rgb(0x150D22));
+        for (int wy = y0 + 8; wy < ground - 8; wy += 12)          /* a few lit windows */
+            for (int wx = x0 + 6; wx < x1 - 8; wx += 12)
+                if (((wx * 7 + wy * 13 + (int)i * 5) % 5) == 0)
+                    fill(dc, S(wx), S(wy), S(wx + 4), S(wy + 6), rgb(0xF2C14E));
+    }
 }
 
 /* ---------------------------------------------------------------- fonts */
@@ -164,41 +186,38 @@ static void button(HDC dc, int i, const char *label, int x0, int y0, int x1, int
         FrameRgn(dc, edge, b, 1, 1); DeleteObject(edge); DeleteObject(b);
         text_in(dc, L.f_button, rgb(0x10301A), label, x0, y0, x1, y1, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     } else {
-        round_rect(dc, r, S(12), rgb(hot ? 0x1E4A4C : 0x143A3C), rgb(hot ? 0x7FD3C8 : 0x3F7F78));
-        text_in(dc, L.f_button, rgb(hot ? 0xFFFFFF : 0xD7EFEA), label, x0, y0, x1, y1, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        round_rect(dc, r, S(12), rgb(hot ? 0x3A2C50 : 0x2A1F3A), rgb(hot ? 0xB9A0E0 : 0x6F5A8F));
+        text_in(dc, L.f_button, rgb(hot ? 0xFFFFFF : 0xEDE6F5), label, x0, y0, x1, y1, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
 }
 
 static void paint(HDC dc) {
     make_fonts();
     L.nbtn = 0;
-    /* background: jungle at the top, water at the bottom */
-    vgrad(dc, 0, 0, S(CW), S(CH - 70), 0x0F4A40, 0x082A2C);
-    vgrad(dc, 0, S(CH - 70), S(CW), S(CH), 0x1C6FC4, 0x0B3F7A);
-    for (int k = 0; k < 6; k++) {
-        int x = (k * 113 + 37) % (CW - 80), y = CH - 62 + (k % 2) * 12, w = 40 + (k * 17) % 50;
-        fill(dc, S(x), S(y), S(x + w), S(y + 3), rgb(0x3EC4F0));
-        fill(dc, S(x + 8), S(y + 6), S(x + w - 8), S(y + 9), rgb(0x2A9BD8));
-    }
+    /* background: night sky, moon, city skyline, toxic-green street */
+    vgrad(dc, 0, 0, S(CW), S(CH - 40), 0x120A24, 0x6E3466);
+    moon(dc, 22, 132, 3, 4);
+    skyline(dc, CH - 40);
+    vgrad(dc, 0, S(CH - 40), S(CW), S(CH), 0x2E5A1E, 0x142A0E);
+    fill(dc, 0, S(CH - 40), S(CW), S(CH - 38), rgb(0x7FE040));
     SetBkMode(dc, TRANSPARENT);
 
     /* logo */
-    static const unsigned water[3] = { 0xB8F6FF, 0x3EC4F0, 0x1C6FC4 };
-    static const unsigned jungle[2] = { 0xD9FF6E, 0x46C35A };
-    pixel_word(dc, "HIPPO HOP", 26, 7, water, 3, 0, 0x0B2233, 1);
-    pixel_word(dc, "RECOMP", 26 + 7 * 7 + 16, 5, jungle, 2, 1, 0x10301A, 0);
-    leaf(dc, 40, 42, 5, 0); leaf(dc, CW - 66, 34, 5, 1);
+    static const unsigned toxic[3] = { 0xEFFF8A, 0x8AE043, 0x2F9A3A };
+    static const unsigned ember[2] = { 0xFFC36B, 0xE0612A };
+    pixel_word(dc, "BATTLE BEAST", 26, 7, toxic, 3, 0, 0x0E1A0A, 1);
+    pixel_word(dc, "RECOMP", 26 + 7 * 7 + 16, 5, ember, 2, 1, 0x2A0F08, 0);
 
     /* card */
     RECT card = { S(36), S(150), S(CW - 36), S(CB) };
-    round_rect(dc, card, S(18), rgb(0x0A2427), rgb(0x24605A));
+    round_rect(dc, card, S(18), rgb(0x1A1226), rgb(0x5A3F78));
     int tx0 = 60, tx1 = CW - 60;
     char body[3000];
     switch (L.state) {
     case ST_WELCOME:
-        text_in(dc, L.f_title, rgb(0xFFFFFF), "Welcome to Hippo Hop!", tx0, 166, tx1, 200, DT_LEFT | DT_SINGLELINE);
-        text_in(dc, L.f_body, rgb(0xCFE7E2),
-                "To play, you need your own copy of the original Windows CD, Disney's Hot Shots: Hippo Hop (1996), "
+        text_in(dc, L.f_title, rgb(0xFFFFFF), "Welcome to Battle Beast!", tx0, 166, tx1, 200, DT_LEFT | DT_SINGLELINE);
+        text_in(dc, L.f_body, rgb(0xE4DCEE),
+                "To play, you need your own copy of the original Windows CD of Battle Beast (7th Level, 1995), "
                 "as a disc image (.iso). It isn't included with the game.\n\n"
                 "Choose your image and the game copies what it needs. Your image is only read, never changed.",
                 tx0, 206, tx1, TB, DT_LEFT | DT_WORDBREAK);
@@ -208,16 +227,16 @@ static void paint(HDC dc) {
     case ST_REPAIR:
         text_in(dc, L.f_title, rgb(0xFFFFFF), "The game files need setting up again", tx0, 166, tx1, 200, DT_LEFT | DT_SINGLELINE);
         snprintf(body, sizeof body, "The files in the assets folder can't be used (%s).\n\nChoose your disc image and the game will copy them again.", L.reason);
-        text_in(dc, L.f_body, rgb(0xCFE7E2), body, tx0, 206, tx1, TB, DT_LEFT | DT_WORDBREAK);
+        text_in(dc, L.f_body, rgb(0xE4DCEE), body, tx0, 206, tx1, TB, DT_LEFT | DT_WORDBREAK);
         button(dc, BTN_PRIMARY, "Choose disc image\xE2\x80\xA6", CW - 60 - 210 - 12 - 110, BY0, CW - 60 - 12 - 110, BY1, 1);
         button(dc, BTN_SECONDARY, "Quit", CW - 60 - 110, BY0, CW - 60, BY1, 0);
         break;
     case ST_COPYING: {
         text_in(dc, L.f_title, rgb(0xFFFFFF), "Setting up\xE2\x80\xA6", tx0, 166, tx1, 200, DT_LEFT | DT_SINGLELINE);
         snprintf(body, sizeof body, "Copying the game files from %s", base_name(L.iso));
-        text_in(dc, L.f_body, rgb(0xCFE7E2), body, tx0, 206, tx1, 232, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
+        text_in(dc, L.f_body, rgb(0xE4DCEE), body, tx0, 206, tx1, 232, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
         RECT bar = { S(tx0), S(250), S(tx1), S(270) };
-        round_rect(dc, bar, S(10), rgb(0x143A3C), rgb(0x3F7F78));
+        round_rect(dc, bar, S(10), rgb(0x2A1F3A), rgb(0x6F5A8F));
         int w = (int)((S(tx1) - S(tx0) - 4) * (L.progress < 0 ? 0 : L.progress > 1 ? 1 : L.progress));
         if (w > S(6)) {
             HRGN rgn = CreateRoundRectRgn(bar.left + 2, bar.top + 2, bar.left + 2 + w + 1, bar.bottom - 1, S(8), S(8));
@@ -226,26 +245,26 @@ static void paint(HDC dc) {
             SelectClipRgn(dc, NULL); DeleteObject(rgn);
         }
         snprintf(body, sizeof body, "%d%%   %s", (int)(L.progress * 100 + 0.5), L.copying);
-        text_in(dc, L.f_small, rgb(0x9CC9C2), body, tx0, 278, tx1, 300, DT_LEFT | DT_SINGLELINE);
+        text_in(dc, L.f_small, rgb(0xB9AACB), body, tx0, 278, tx1, 300, DT_LEFT | DT_SINGLELINE);
         break;
     }
     case ST_DONE:
         text_in(dc, L.f_title, rgb(0xFFFFFF), "All set!", tx0, 166, tx1, 200, DT_LEFT | DT_SINGLELINE);
         snprintf(body, sizeof body, "The game files were copied to the assets folder next to the game. Your disc image wasn't "
-                                    "changed: you can keep it or delete it.\n\nHave fun hopping!");
-        text_in(dc, L.f_body, rgb(0xCFE7E2), body, tx0, 206, tx1, TB, DT_LEFT | DT_WORDBREAK);
+                                    "changed: you can keep it or delete it.\n\nTime to stomp some toads!");
+        text_in(dc, L.f_body, rgb(0xE4DCEE), body, tx0, 206, tx1, TB, DT_LEFT | DT_WORDBREAK);
         button(dc, BTN_PRIMARY, "Play", CW - 60 - 160, BY0, CW - 60, BY1, 1);
         break;
     case ST_ERROR:
         text_in(dc, L.f_title, rgb(0xFFD27A), "That file can't be used", tx0, 166, tx1, 200, DT_LEFT | DT_SINGLELINE);
-        text_in(dc, L.f_small, rgb(0x9CC9C2), base_name(L.iso), tx0, 204, tx1, 222, DT_LEFT | DT_SINGLELINE | DT_PATH_ELLIPSIS);
-        snprintf(body, sizeof body, "%s\n\nThe game needs the Windows CD of Disney's Hot Shots: Hippo Hop.", L.err);
-        text_in(dc, L.f_body, rgb(0xCFE7E2), body, tx0, 228, tx1, TB, DT_LEFT | DT_WORDBREAK);
+        text_in(dc, L.f_small, rgb(0xB9AACB), base_name(L.iso), tx0, 204, tx1, 222, DT_LEFT | DT_SINGLELINE | DT_PATH_ELLIPSIS);
+        snprintf(body, sizeof body, "%s\n\nThe game needs the Windows CD of Battle Beast.", L.err);
+        text_in(dc, L.f_body, rgb(0xE4DCEE), body, tx0, 228, tx1, TB, DT_LEFT | DT_WORDBREAK);
         button(dc, BTN_PRIMARY, "Choose another file\xE2\x80\xA6", CW - 60 - 210 - 12 - 110, BY0, CW - 60 - 12 - 110, BY1, 1);
         button(dc, BTN_SECONDARY, "Quit", CW - 60 - 110, BY0, CW - 60, BY1, 0);
         break;
     }
-    text_in(dc, L.f_small, rgb(0xBFE9FF), "HippoHop-Recomp  \xC2\xB7  unofficial fan project, no game files included",
+    text_in(dc, L.f_small, rgb(0xD9CBEF), "BattleBeast-Recomp  \xC2\xB7  unofficial fan project, no game files included",
             0, CH - 28, CW, CH - 8, DT_CENTER | DT_SINGLELINE);
 }
 
@@ -275,7 +294,7 @@ static int browse(char *out, size_t outlen) {
     ofn.lpstrFilter = L"CD image (*.iso)\0*.iso\0All files\0*.*\0";
     ofn.lpstrFile = file;
     ofn.nMaxFile = sizeof file / sizeof *file;
-    ofn.lpstrTitle = L"Choose your Hippo Hop disc image (.iso)";
+    ofn.lpstrTitle = L"Choose your Battle Beast disc image (.iso)";
     ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY;
     if (!GetOpenFileNameW(&ofn)) return 0;
     return WideCharToMultiByte(CP_UTF8, 0, file, -1, out, (int)outlen, NULL, NULL) > 0;
@@ -381,10 +400,10 @@ static void shots(const char *dir) {
     HDC mem = CreateCompatibleDC(screen);
     SelectObject(mem, bm);
     static const char *names[ST_COUNT] = { "welcome", "repair", "copying", "done", "error" };
-    snprintf(L.iso, sizeof L.iso, "C:/Games/BEAST_HOP.iso");
-    snprintf(L.reason, sizeof L.reason, "the file JUNGHIPP.BIN is missing");
-    snprintf(L.err, sizeof L.err, "The image has no HIPPOHOP folder, so it is not the Hippo Hop disc.");
-    snprintf(L.copying, sizeof L.copying, "JUNGHIPP.BIN");
+    snprintf(L.iso, sizeof L.iso, "C:/Games/BEASTOEM.iso");
+    snprintf(L.reason, sizeof L.reason, "the file BATTLE.BIN is missing");
+    snprintf(L.err, sizeof L.err, "The image has no BEAST folder, so it is not the Battle Beast disc.");
+    snprintf(L.copying, sizeof L.copying, "BATTLE.BIN");
     L.progress = 0.62;
     for (int s = 0; s < ST_COUNT; s++) {
         L.state = s; L.hover = s == ST_DONE ? BTN_PRIMARY : BTN_NONE;
@@ -407,7 +426,7 @@ int launcher_window(const char *assets, const char *reason) {
 
     HINSTANCE inst = GetModuleHandleW(NULL);
     WNDCLASSW wc; memset(&wc, 0, sizeof wc);
-    wc.lpfnWndProc = wndproc; wc.hInstance = inst; wc.lpszClassName = L"HippoHopSetup";
+    wc.lpfnWndProc = wndproc; wc.hInstance = inst; wc.lpszClassName = L"BattleBeastSetup";
     wc.hCursor = LoadCursor(NULL, IDC_ARROW);
     wc.hIcon = LoadIcon(inst, MAKEINTRESOURCE(1));
     RegisterClassW(&wc);
@@ -426,7 +445,7 @@ int launcher_window(const char *assets, const char *reason) {
     MONITORINFO mi = { sizeof mi }; GetMonitorInfoW(mon, &mi);
     int ww = r.right - r.left, wh = r.bottom - r.top;
     int x = mi.rcWork.left + (mi.rcWork.right - mi.rcWork.left - ww) / 2, y = mi.rcWork.top + (mi.rcWork.bottom - mi.rcWork.top - wh) / 2;
-    L.hwnd = CreateWindowExW(0, wc.lpszClassName, L"Hippo Hop Setup", style, x, y, ww, wh, NULL, NULL, inst, NULL);
+    L.hwnd = CreateWindowExW(0, wc.lpszClassName, L"Battle Beast Setup", style, x, y, ww, wh, NULL, NULL, inst, NULL);
     if (!L.hwnd) return 0;
     BOOL dark = TRUE;
     DwmSetWindowAttribute(L.hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof dark);

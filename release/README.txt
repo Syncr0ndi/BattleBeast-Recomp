@@ -1,7 +1,7 @@
-Hippo Hop (HippoHop-Recomp) 0.1.2 beta
-==================================
+Battle Beast (BattleBeast-Recomp) 0.0.1 alpha
+=============================================
 
-A native Windows port of Timon & Pumbaa's Hippo Hop (1996). No game files are included:
+A native Windows port of Battle Beast (7th Level, 1995). No game files are included:
 you need your own copy of the original CD as a disc image (.iso).
 
 How it works: at every start the game's original 16-bit code, read from your own copy, is
@@ -13,16 +13,19 @@ First start
   The game copies the files it needs to the "assets" folder next to the exe.
   Your image is only read, never changed.
 
-Controls (from the original game)
-  Up / Down arrow       jump forward / backward
-  Left / Right arrow    move left / right
-  Arrow + X or Space    jump left / right
-  Z                     move / jump farther
-  Esc                   options banner (rules, new game, save, load, exit)
-  F11                   the game's "boss key"
-  Sound volume          "volume" in battlebeast.ini
+Controls (from the original game's readme; the fight keys for both players are in the game's
+own key set-up screen and help file)
+  Esc                   back one level (during the opening it quits, as in the original)
+  Shift+Esc, Alt+F4     exit
+  + / -                 master volume (Shift: speech and effects, Ctrl: music)
+  * (keypad)            sound on/off
+  Pause                 pause
+  Space                 stop the current ambient animation
+  Ctrl+W / T / P        show or hide weapons, time, points during fights
 
   Alt+Enter             fullscreen on/off (added by the port)
+
+Not supported: remote play (modem, serial cable, network).
 
 Settings: battlebeast.ini next to the exe (window size, fullscreen, smooth scaling, volume).
 If the game crashes it writes battlebeast_crash.log next to the exe - please send that file.

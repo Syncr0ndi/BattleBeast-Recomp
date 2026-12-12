@@ -40,14 +40,17 @@ out/beast_boot_test <game folder>        # recompiled (default) — BEAST_INTERP
 * `BEAST_DETERMINISTIC=1` derives every clock the game can read (timeGetTime, GetTickCount, DOS
   date/time) from the instruction count, so a run is repeatable. `BEAST_DIGESTS=1` prints a frame
   digest every 25 frames. **The interpreter and recompiled code produce identical digests and
-  instruction counts** (1,764,196,599 instructions over 400 frames of intro; identical through the
-  start of level 1 with scripted input). Use a fresh copy of the game folder for each run (the game
+  instruction counts** (Battle Beast: 60 checkpoints, one per second of game time, identical over
+  3,000,000,392 instructions and 837 frames of the opening). Use a fresh copy of the game folder for each run (the game
   writes its settings and scores there).
 * `BEAST_INTERP_PROFILE=1` reports where the interpreter is still entered; `BEAST_SEED_LOG=file`
-  appends those entries as mapper seeds. After adding the seeds: **0 interpreted instructions**
-  in the intro, and none in two minutes of scripted play in the game window.
+  appends those entries as mapper seeds. After adding the seeds (6, all in BEASTU02): **0
+  interpreted instructions** through the opening, the newspaper, the map and a demo fight.
 * `BEAST_GEN_STATS=1` prints generator statistics; `BEAST_GEN_DUMP=file` saves the generated C.
 
 ## Numbers
-12 segments, 1,154 C functions, 10,146 labels, 63,330 instructions, ~6.9 MB of C;
-generate ~100 ms + compile ~190 ms per start.
+At start: 12 segments, 1,117 C functions, 9,641 labels, 60,679 instructions, ~6.6 MB of C;
+generate ~100 ms + compile ~170 ms. `BATTLE.DLL`, which the game loads with `LoadLibrary` when
+it first needs the fight code, is recompiled at that moment (LoadLibrary calls the recompiler
+before any of the DLL's code runs): 1 segment, 176 functions, 14,370 instructions, ~75 ms.
+Code map: 96.3% of 223 KB decoded, 1,469 functions, 0 conflicts.

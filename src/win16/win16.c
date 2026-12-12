@@ -6,6 +6,7 @@
 #include <string.h>
 
 Win16 W;
+void (*win16_modules_loaded)(void);
 
 void *arg_p(ApiCall *a) {
     uint32_t fp = arg_l(a);

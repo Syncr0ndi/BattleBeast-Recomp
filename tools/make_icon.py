@@ -1,4 +1,4 @@
-"""The exe's own icon (our artwork, not the game's): a pixel hippo peeking out of the water.
+"""The exe's own icon (our artwork, not the game's): a horned green pixel monster on a night tile.
 
 Usage: python tools/make_icon.py   -> res/battlebeast.ico (16-256 px) and build/icon_preview.png
 """
@@ -8,48 +8,53 @@ from PIL import Image
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 N = 32
 
-BODY, LIGHT, SHADE, OUTLINE = (138, 127, 214), (184, 176, 240), (104, 92, 186), (43, 31, 79)
-WHITE, BLACK, NOSE, PINK = (255, 255, 255), (20, 14, 40), (60, 44, 110), (240, 150, 190)
-WATER, WATER_D, FOAM = (62, 196, 240), (28, 111, 196), (184, 246, 255)
+SKY_T, SKY_B = (26, 14, 48), (92, 40, 90)
+BODY, LIGHT, SHADE, OUTLINE = (124, 210, 64), (196, 246, 120), (60, 150, 52), (14, 30, 12)
+HORN, HORN_D = (255, 214, 140), (214, 140, 70)
+EYE, PUPIL, MOUTH, TOOTH = (255, 236, 90), (40, 10, 20), (90, 16, 40), (255, 255, 240)
 
 
 def inside(x, y, cx, cy, rx, ry):
     return ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1.0
 
 
-def hippo(x, y):
-    """the hippo's shape: head, snout, ears"""
-    return (inside(x, y, 15.5, 13, 10.5, 8.5) or inside(x, y, 15.5, 21, 13.5, 7.5)
-            or inside(x, y, 7.5, 5.5, 3.2, 3.2) or inside(x, y, 23.5, 5.5, 3.2, 3.2))
-
-
 def main():
     px = [[None] * N for _ in range(N)]
     for y in range(N):
         for x in range(N):
-            cx, cy = x + 0.5, y + 0.5
-            if hippo(cx, cy):
+            # head: a wide rounded block with a jaw
+            if inside(x + 0.5, y + 0.5, 16, 18, 11.5, 10) or (6 <= x <= 25 and 18 <= y <= 27):
                 c = BODY
-                if cy < 12 and inside(cx, cy, 13, 9, 6, 4):
-                    c = LIGHT                         # shine on the forehead
-                if inside(cx, cy, 15.5, 24, 12, 4) and cy > 24:
-                    c = SHADE                         # under the snout
-                if inside(cx, cy, 7.5, 5.5, 1.6, 1.6) or inside(cx, cy, 23.5, 5.5, 1.6, 1.6):
-                    c = PINK                          # inner ears
+                if inside(x + 0.5, y + 0.5, 13, 13, 6, 4):
+                    c = LIGHT
+                if y >= 25 or x <= 6 or x >= 25:
+                    c = SHADE
                 px[y][x] = c
-    for (ex, ey) in ((10.5, 12), (20.5, 12)):        # eyes
-        for y in range(N):
-            for x in range(N):
-                if inside(x + 0.5, y + 0.5, ex, ey, 2.4, 2.6):
-                    px[y][x] = WHITE
-                if inside(x + 0.5, y + 0.5, ex + 0.6, ey + 0.4, 1.1, 1.3):
-                    px[y][x] = BLACK
-    for (nx, ny) in ((10.5, 19.5), (20.5, 19.5)):    # nostrils
-        for y in range(N):
-            for x in range(N):
-                if inside(x + 0.5, y + 0.5, nx, ny, 1.8, 1.3):
-                    px[y][x] = NOSE
-    # outline: shape pixels next to the outside
+            # horns
+            for side in (-1, 1):
+                hx = 16 + side * 9
+                for k in range(-3, 6):
+                    if y == 9 - k and abs(x - (hx + side * max(k, 0) // 2)) <= (2 if k < 3 else 1):
+                        px[y][x] = HORN if k < 4 else HORN_D
+    # angry eyes with brows
+    for (ex, ey) in ((11, 16), (21, 16)):
+        for y in range(ey - 2, ey + 2):
+            for x in range(ex - 2, ex + 3):
+                px[y][x] = EYE
+        px[ey][ex] = px[ey - 1][ex] = PUPIL
+    for k in range(5):
+        px[12 + k // 2][8 + k] = OUTLINE                 # left brow slopes down to the middle
+        px[12 + k // 2][24 - k] = OUTLINE
+    # mouth with teeth
+    for y in range(21, 26):
+        for x in range(9, 23):
+            px[y][x] = MOUTH
+    for x in range(9, 23):
+        if x % 3 != 2:
+            px[21][x] = TOOTH
+        if x % 4 == 0:
+            px[25][x] = TOOTH
+    # outline around the figure
     out = [row[:] for row in px]
     for y in range(N):
         for x in range(N):
@@ -60,17 +65,15 @@ def main():
                 if not (0 <= xx < N and 0 <= yy < N) or px[yy][xx] is None:
                     out[y][x] = OUTLINE
                     break
-    # water across the bottom, with foam where it meets the hippo
-    for y in range(25, N):
-        for x in range(N):
-            wave = 25 + (1 if (x // 3) % 2 else 0)
-            if y >= wave:
-                out[y][x] = WATER if y < 29 else WATER_D
-                if y == wave:
-                    out[y][x] = FOAM
     img = Image.new("RGBA", (N, N), (0, 0, 0, 0))
+    # rounded night tile behind the monster
     for y in range(N):
+        t = y / (N - 1)
+        sky = tuple(int(SKY_T[i] * (1 - t) + SKY_B[i] * t) for i in range(3))
         for x in range(N):
+            corner = min(x, N - 1 - x) + min(y, N - 1 - y)
+            if corner >= 2:
+                img.putpixel((x, y), sky + (255,))
             if out[y][x] is not None:
                 img.putpixel((x, y), out[y][x] + (255,))
     os.makedirs(os.path.join(ROOT, "res"), exist_ok=True)
