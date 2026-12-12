@@ -1,0 +1,43 @@
+# --- Original game data: never commit anything from the disc or derived from it ---
+*.iso
+*.ISO
+*.bin
+*.BIN
+*.cue
+BEASTOEM/
+assets/
+build/
+src/recomp/gen/
+screenshots-local/
+*.wav
+*.mid
+*.bmp
+*.BMP
+*.dib
+*.DIB
+*.ico
+*.ICO
+*.png
+*.ttf
+*.TTF
+*.fot
+*.FOT
+*.hlp
+*.HLP
+!docs/images/*.png
+!res/*.ico
+
+# --- Build output ---
+out/
+dist/
+__pycache__/
+*.exe
+*.EXE
+*.dll
+*.DLL
+*.obj
+*.o
+*.log
+
+# local debugging aids derived from the game's code (never committed)
+tools/debug/
