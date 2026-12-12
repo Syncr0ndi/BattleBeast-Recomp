@@ -104,6 +104,10 @@ static uint32_t fingerprint(uint32_t lin) {
 #undef FP
     return h;
 }
+/* full pictures as loaded (kept for the session: backgrounds the game paints on, or copies) */
+#define MAXORIG 1024
+static struct { int lib, index, w, h; uint8_t *idx; } olist[MAXORIG];
+static int nol;
 /* the same pictures by content (fingerprint), for copies the game makes of loaded bitmaps */
 typedef struct { uint32_t fp; int lib, index; } FpId;
 #define FPN 32768
@@ -156,14 +160,21 @@ static void hook_res_load(X86 *c) {              /* BEASTR02 RESLOADRESOURCE, at
     uint32_t lin = lin_of(sel, off);
     if (lib < 0) { if (hd_log) fprintf(stderr, "[hd] load %d from unknown handle %04X (%dx%d)\n", index, h, mrd16(lin + 2), mrd16(lin + 6)); return; }
     if (mrd16(lin) != 20) return;                 /* not a bitmap */
+    if (hd_log > 1) fprintf(stderr, "[hd] loaded %s %d: %dx%d flags %04X at %06X data %06X\n", lib_name[lib], index,
+                            mrd16(lin + 2), mrd16(lin + 6), mrd16(lin + 8), lin, bmp_data(lin));
     BmpId *e = id_slot(lin);
     e->lin = lin; e->lib = lib; e->index = index; e->fp = fingerprint(lin);
     /* full pictures keep their pixels as loaded: the game paints on some of them later (the
      * opening's dripping goo), and those changed pixels must not be covered by the art */
-    free(e->orig); e->orig = NULL;
-    if (!(mrd16(lin + 8) & 0x8000)) {
-        Bmp1 t; memset(&t, 0, sizeof t);
-        if (decode1(lin, &t)) { e->orig = t.idx; e->ow = t.w; e->oh = t.h; free(t.op); }
+    e->orig = NULL;
+    if (!(mrd16(lin + 8) & 0x8000) || (long)mrd16(lin + 2) * mrd16(lin + 6) >= 100000) {   /* plain, or background-sized */
+        int k = 0;
+        while (k < nol && !(olist[k].lib == lib && olist[k].index == index)) k++;
+        if (k == nol && nol < MAXORIG) {
+            Bmp1 t; memset(&t, 0, sizeof t);
+            if (decode1(lin, &t)) { olist[k].lib = lib; olist[k].index = index; olist[k].w = t.w; olist[k].h = t.h; olist[k].idx = t.idx; free(t.op); nol++; }
+        }
+        if (k < nol) { e->orig = olist[k].idx; e->ow = olist[k].w; e->oh = olist[k].h; }
     }
     for (int i = 0; i < 96; i++) e->snap[i] = W.c->mem[(lin + i) & X86_MEM_MASK];
     fp_put(e->fp, lib, index);
@@ -601,8 +612,22 @@ static HdImg *art_for(uint32_t bl, const Bmp1 *b, int *lib, const uint8_t **orig
     }
     else {
         const FpId *f = fp_get(b->fp);          /* a copy of a loaded picture */
-        if (!f) {
-            if (hd_log) fprintf(stderr, "[hd] no art: %dx%d bitmap at %06X is unknown\n", b->w, b->h, bl);
+        int best = -1, bestn = 0;
+        if (!f && b->w * b->h >= 4096) {
+            /* a copy with things painted on (the soap opera's TV room): the loaded full picture
+             * of the same size that most of its pixels still match */
+            for (int k = 0; k < nol; k++) {
+                if (olist[k].w != b->w || olist[k].h != b->h) continue;
+                int n = 0, total = b->w * b->h;
+                for (int q = 0; q < 2048; q++) { int i = (int)((long long)q * (total - 1) / 2047); n += olist[k].idx[i] == b->idx[i]; }
+                if (n > bestn) { bestn = n; best = k; }
+            }
+            if (bestn < 2048 / 2) best = -1;
+        }
+        if (best >= 0) { L = olist[best].lib; I = olist[best].index; *orig = olist[best].idx; f = NULL; }
+        else if (!f) {
+            if (hd_log) fprintf(stderr, "[hd] no art: %dx%d bitmap at %06X (data %06X, flags %04X) is unknown; best match %d/2048\n",
+                                b->w, b->h, bl, bmp_data(bl), mrd16(bl + 8), bestn);
             static char seen[64][16]; static int nseen;
             char key[16]; snprintf(key, sizeof key, "%dx%d", b->w, b->h);
             int dup = 0; for (int q = 0; q < nseen; q++) dup |= !strcmp(seen[q], key);
@@ -619,7 +644,7 @@ static HdImg *art_for(uint32_t bl, const Bmp1 *b, int *lib, const uint8_t **orig
             }
             return NULL;
         }
-        L = f->lib; I = f->index;
+        else { L = f->lib; I = f->index; }
     }
     *lib = pal_key(L, I);
     HdImg *e = hd_load(L, I);
@@ -719,9 +744,11 @@ void hd_dib_to_screen(const uint8_t *bits, int dx, int dy, int w, int h, int xs,
     /* a whole bitmap straight to the screen (scene backgrounds at scene start) */
     Bmp1 *bm = NULL; HdImg *art = NULL; int alib = -1; const uint8_t *borig = NULL;
     if (!ours) {
-        BmpId *e = id_slot(lin - 20);
-        int known = mrd16(lin - 20) == 20 && ((e->lin == lin - 20 && (e->fp == fingerprint(lin - 20) || e->orig)) || fp_get(fingerprint(lin - 20)));
-        if (known && (bm = bmp1(lin - 20)) != NULL) art = art_for(lin - 20, bm, &alib, &borig);
+        /* a bitmap header right in front of the pixels: one of the game's pictures */
+        if (mrd16(lin - 20) == 20 && far_lin(lin - 20 + 0x10) == lin && (bm = bmp1(lin - 20)) != NULL) {
+            art = art_for(lin - 20, bm, &alib, &borig);
+            if (!art) bm = NULL;
+        }
         if (hd_log) fprintf(stderr, "[hd] other DIB at %d,%d %dx%d src %d,%d%s%s\n", dx, dy, w, h, xs, top0,
                             bm ? " (a known bitmap)" : "", art ? " with art" : "");
     }
@@ -827,8 +854,11 @@ int hd_frame_dirty(int *x0, int *y0, int *x1, int *y1) {
     *x0 = dx0; *y0 = dy0; *x1 = dx1; *y1 = dy1;
     return 1;
 }
+static int frame_fb;
+int hd_last_fallback(void) { return frame_fb; }      /* screen pixels drawn from the original */
 const uint32_t *hd_frame(void) {
     if (!hs) return NULL;
+    frame_fb = 0;
     dx0 = SCREEN_W; dy0 = SCREEN_H; dx1 = dy1 = 0;
     tick++;
     st_frames++;
@@ -847,7 +877,7 @@ const uint32_t *hd_frame(void) {
              * differs (the block keeps its art: when the screen matches it again, it shows again) */
             int fb = ref[i] != v;
             if (fb || slib[i] < 0) {                    /* from the palette */
-                if (fb) st_fbpx++; else st_hdpx++;
+                if (fb) { st_fbpx++; frame_fb++; } else st_hdpx++;
                 if (!pal_changed && !dirty[i] && shown[i] == v) continue;
                 uint32_t col = (hd_debug && fb) ? 0xFFFF00FFu : pal_rgb(v);
                 TOUCH(x, y);

@@ -50,6 +50,7 @@ static void present(void) {
         const uint32_t *f = hd_frame();
         static unsigned hn;
         const char *hdir = getenv("BEAST_HD_SHOTS");
+        if (getenv("BEAST_HD_SURVEY")) printf("S %u %u %d\n", g_frames, host_time_ms() - input_t0, hd_last_fallback());
         if (f && hdir && (hn++ % (unsigned)shot_every) == 0) {
             int fw, fh; hd_frame_size(&fw, &fh);
             static uint32_t half[1280 * 960];
