@@ -72,7 +72,7 @@ Every checkpoint (screen digest and instruction count) must match.
 ## Release
 
 ```
-python tools/make_release.py <game folder> v0.1.0-beta
+python tools/make_release.py <game folder> v0.2.0-beta
 ```
 
 Builds `dist/BattleBeast-<version>/` and `dist/battlebeast-<version>-windows-x64.zip`, and fails if any release

@@ -71,7 +71,8 @@ def main():
     bad = 0
     checked = 0
     for f in glob.glob(os.path.join(game, "*")):
-        if os.path.isdir(f):
+        # setup.txt is the port's own file list, written into the folder during setup
+        if os.path.isdir(f) or os.path.basename(f).lower() == "setup.txt":
             continue
         data = open(f, "rb").read()
         for i, w in windows(data):

@@ -1,4 +1,4 @@
-Battle Beast (BattleBeast-Recomp) 0.1.0 beta
+Battle Beast (BattleBeast-Recomp) 0.2.0 beta
 ============================================
 
 A native Windows port of Battle Beast (7th Level, 1995). No game files are included:
@@ -21,6 +21,11 @@ Every start: Original or Enhanced
   its "hd" folder sits next to battlebeast.exe. It is made for the 1.0 OEM disc; with that disc
   Enhanced is greyed out until the pack is there. Other releases play Enhanced with the
   original art.
+  The HD texture pack (BBHD-TexturesPack.zip) unzipped next to the exe looks like this:
+      BattleBeast\battlebeast.exe
+      BattleBeast\hd\pack\...
+      BattleBeast\hd\palettes\...
+  To skip the question: battlebeast.exe --original  or  battlebeast.exe --enhanced
 
 Controls (from the original game's readme; the fight keys for both players are in the game's
 own key set-up screen and help file)

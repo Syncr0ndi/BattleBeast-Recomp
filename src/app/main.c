@@ -25,7 +25,7 @@
 #include <windows.h>
 
 #define TITLE "Battle Beast"
-#define BEAST_VERSION "0.1.0"
+#define BEAST_VERSION "0.2.0"
 
 extern void (*mm_wave_sink)(const uint8_t *data, uint32_t bytes, int rate, int channels, int bits);
 extern void (*mm_wave_flush)(void);

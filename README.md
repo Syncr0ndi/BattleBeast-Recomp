@@ -23,7 +23,7 @@
 
 > [!NOTE]
 > **Beta:** the game plays, looks and sounds right in testing so far, but it hasn't been played
-> through to the end yet. **Remote play** (modem, serial cable, network) is not supported. If the
+> through to the end yet, in either mode. **Remote play** (modem, serial cable, network) is not supported. If the
 > game ever closes with an error, it writes `battlebeast_crash.log` next to the game &mdash; please
 > open an issue and attach it.
 
@@ -75,8 +75,9 @@ as in the original &mdash; let it run.
 
 ## 🎮 Controls
 
-Fight keys (the original defaults as the game's help file lists them; check or change them in the
-game under **Options → Customize Keyboard**):
+Fight keys in **Original** mode (the 1995 defaults as the game's help file lists them; check or
+change them in the game under **Options → Customize Keyboard**). **Enhanced** mode has its own
+modern layout: see [Enhanced edition](#-enhanced-edition).
 
 | | Player 1 | Player 2 |
 |---|---|---|
@@ -116,15 +117,44 @@ Choose **Enhanced** when the game starts:
   X = both, Y = block).
 - **Faster fights and snappier input**: fights run 30 % faster, walking and turning react within a
   frame, and the game no longer waits 200 ms after you let go of a direction.
-- **HD art**: every picture of the game upscaled 4×, shown at up to 1440 × 1080 (window 960 × 720,
-  `Alt` + `Enter` for fullscreen).
+- **HD art**: every picture of the game (backgrounds, fighters, animations, menus, text boxes)
+  upscaled 4× with ESRGAN and drawn at up to 1440 × 1080: window 960 × 720, `Alt` + `Enter` for
+  fullscreen. The game's palette fades and flashes are applied to the HD art too, and the in-game
+  help screen shows the new keys.
+
+Which mode you get depends on your copy of the game:
+
+| Your copy | Original | Enhanced |
+|---|---|---|
+| **1.0 OEM** disc (volume label `BEASTOEM`) **with** the HD texture pack | ✅ | ✅ new controls, faster fights **and HD art** |
+| **1.0 OEM** disc **without** the pack (or with an incomplete one) | ✅ | 🔒 greyed out, with a note saying what's missing |
+| Any other release of the game | ✅ | ✅ new controls and faster fights, original art |
+
+To skip the question, start the game with `battlebeast.exe --original` or
+`battlebeast.exe --enhanced` (for example in a desktop shortcut).
+
+### 🖼️ The HD texture pack
 
 > [!IMPORTANT]
-> The HD art comes from the **HD texture pack**, which is *not* part of this repository or its
-> releases. Unzip it so that its `hd` folder (with `pack` and `palettes` inside) sits next to
-> `battlebeast.exe`. The pack is made for the **1.0 OEM** disc (volume label `BEASTOEM`): with that
-> disc, *Enhanced* needs the pack and is greyed out without it. Other releases of the game can play
-> *Enhanced* with the original art.
+> The HD art is **not** part of this repository or its releases: it is the game's own artwork,
+> upscaled, so it is distributed separately as **`BBHD-TexturesPack.zip`** (about 4 GB).
+
+Unzip it so that its `hd` folder sits next to `battlebeast.exe`:
+
+```
+BattleBeast\
+├── battlebeast.exe
+├── libtcc.dll
+├── assets\            (copied from your disc on the first start)
+└── hd\
+    ├── pack\          (one .pack file per resource library of the game)
+    └── palettes\      (the game's palettes, for fades and flashes)
+```
+
+The game checks the pack at every start: every library needs its palette and a complete pack file.
+The pictures are unpacked as the game loads them, using under 1 GB of memory in normal play
+(`hd_cache_mb` sets the ceiling). If you keep the pack somewhere else, point `hd_folder` in
+`battlebeast.ini` at it.
 
 ## ⚙️ Settings
 
@@ -141,6 +171,9 @@ Choose **Enhanced** when the game starts:
 | `modern_keys`, `gamepad`, `snap_input` | Enhanced: `1` = on, `0` = off |
 | `hd_folder` | where the HD texture pack is (default `hd`, next to the exe) |
 | `hd_window` | window height with HD art (4:3; `720` = 960 × 720) |
+| `hd_cache_mb` | most memory the unpacked HD art may use, in MB (default `3072`) |
+
+Whether you play *Original* or *Enhanced* isn't a setting: the game asks at every start.
 
 ## 🛠️ How it works
 
@@ -191,6 +224,14 @@ fights and snappier input.
 **Why is Enhanced greyed out?**
 Your disc is the 1.0 OEM release and the HD texture pack isn't next to the game (or is incomplete):
 the note under the buttons says which. Put the pack's `hd` folder next to `battlebeast.exe`.
+
+**Where do I get the HD texture pack?**
+It's distributed separately as `BBHD-TexturesPack.zip`, not on GitHub: it contains the game's own
+artwork (upscaled), which this repository never includes.
+
+**I have a different version of the game. Can I get HD art?**
+Not yet: the pack is made for the 1.0 OEM disc and only used with it. *Enhanced* still gives you
+the modern controls, gamepads, faster fights and snappier input.
 
 **Can I share my `assets` folder?**
 No &mdash; it contains the game's files. Share only the release zip.
