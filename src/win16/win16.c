@@ -137,7 +137,8 @@ uint32_t win16_callback(uint32_t fp, const uint16_t *args, int nwords) {
     uint16_t sp = SP_;
     memcpy(c->r, r, sizeof r);
     SP_ = sp;                               /* the callee popped its arguments (Pascal) */
-    if (SP_ != r[X86_SP].w) x86_fatal(c, "callback %04X:%04X left the stack unbalanced", sel, (uint16_t)fp);
+    /* a host stop (window closed) can end the run inside the callback: not an error */
+    if (SP_ != r[X86_SP].w && !c->stop) x86_fatal(c, "callback %04X:%04X left the stack unbalanced", sel, (uint16_t)fp);
     for (int i = 0; i < 6; i++) if (i != X86_CS) x86_load_seg(c, i, sr[i]);
     x86_set_flags(c, fl);
     return ret;

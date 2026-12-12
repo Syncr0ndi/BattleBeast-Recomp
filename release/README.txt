@@ -1,5 +1,5 @@
-Battle Beast (BattleBeast-Recomp) 0.0.1 alpha
-=============================================
+Battle Beast (BattleBeast-Recomp) 0.1.0 beta
+============================================
 
 A native Windows port of Battle Beast (7th Level, 1995). No game files are included:
 you need your own copy of the original CD as a disc image (.iso).

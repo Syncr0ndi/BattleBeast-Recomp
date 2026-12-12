@@ -116,7 +116,7 @@ static void list_cb(void *ctx, const char *name, uint32_t size, int is_dir) {
 extern unsigned (*host_virtual_clock)(void);
 static unsigned virtual_clock(void) { return (unsigned)(cpu->insns / 50000); }
 
-/* BEAST_INPUT="ms:click x y; ms:down VK; ms:up VK; ms:key VK" scripted input, delivered from
+/* BEAST_INPUT="ms:click x y; ms:down VK; ms:up VK; ms:key VK; ms:close" scripted input, delivered from
  * PeekMessage (the pump hook) when the game clock (virtual in deterministic mode) passes ms */
 extern unsigned host_time_ms(void);
 static const char *input_script;
@@ -150,6 +150,7 @@ static void pump(void) {
         else if (!strcmp(cmd, "down")) user_input_key(x, 1, 0);
         else if (!strcmp(cmd, "up")) user_input_key(x, 0, 0);
         else if (!strcmp(cmd, "key")) { user_input_key(x, 1, 0); user_input_key(x, 0, 0); }
+        else if (!strcmp(cmd, "close")) { printf("close requested at %u ms\n", now); user_request_close(); }
         while (*p == ' ' || *p == ';') p++;
         input_script = p;
     }
