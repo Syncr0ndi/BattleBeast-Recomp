@@ -204,10 +204,12 @@ static HdImg *himg_get(int lib, int index, int create) {
     return NULL;
 }
 static void hd_path(char *out, size_t n, int lib, int index) {
-    if (hd.modern_help && !strcmp(lib_name[lib], "HELP.BIN") && index == 56 && enh.enabled && enh.modern_keys)
-        snprintf(out, n, "%s/modern_keys/upscaled/%s/%04d.png", hd.dir, lib_name[lib], index);
-    else
-        snprintf(out, n, "%s/upscaled/%s/%04d.png", hd.dir, lib_name[lib], index);
+    snprintf(out, n, "%s/upscaled/%s/%04d.png", hd.dir, lib_name[lib], index);
+    if (hd.modern_help && !strcmp(lib_name[lib], "HELP.BIN") && index == 56 && enh.enabled && enh.modern_keys) {
+        char t[800]; snprintf(t, sizeof t, "%s/modern_keys/upscaled/%s/%04d.png", hd.dir, lib_name[lib], index);
+        FILE *f = fopen(t, "rb");             /* the relabelled help screen, if kept apart */
+        if (f) { fclose(f); snprintf(out, n, "%s", t); }
+    }
     const char *ov = getenv("BEAST_HD_OVERLAY");     /* testing: pictures here are used first */
     if (ov) {
         char t[800]; snprintf(t, sizeof t, "%s/%s/%04d.png", ov, lib_name[lib], index);
@@ -278,7 +280,7 @@ static void hd_trim(void) {
 }
 
 /* ---------------------------------------------------------------- library palettes
- * The art was exported with its library's own palette (hd/original/<LIB>/palette.bin: 236 RGBX
+ * The art was exported with its library's own palette (hd/palettes/<LIB>/palette.bin: 236 RGBX
  * entries for indices 10..245). When the screen's palette differs (fades, flashes, a picture shown
  * with another scene's palette), each 4x4 block is shifted by how its 1x colour differs. */
 /* A palette key names the palette a picture's art was exported with: its library's palette.bin, or
@@ -294,7 +296,7 @@ static int pal_key(int lib, int index) {
         scene_pal[lib] = malloc(sizeof(int16_t) * 16384);
         for (int i = 0; i < 16384; i++) scene_pal[lib][i] = -1;
         char path[800];
-        snprintf(path, sizeof path, "%s/original/%s/scene_palettes.txt", hd.dir, lib_name[lib]);
+        snprintf(path, sizeof path, "%s/palettes/%s/scene_palettes.txt", hd.dir, lib_name[lib]);
         FILE *f = fopen(path, "r");
         char line[64];
         while (f && fgets(line, sizeof line, f)) {
@@ -311,8 +313,8 @@ static int pal_key(int lib, int index) {
 }
 static void load_lib_pal(int key) {
     char path[800];
-    if (pkeys[key].pidx < 0) snprintf(path, sizeof path, "%s/original/%s/palette.bin", hd.dir, lib_name[pkeys[key].lib]);
-    else snprintf(path, sizeof path, "%s/original/%s/palette_%04d.bin", hd.dir, lib_name[pkeys[key].lib], pkeys[key].pidx);
+    if (pkeys[key].pidx < 0) snprintf(path, sizeof path, "%s/palettes/%s/palette.bin", hd.dir, lib_name[pkeys[key].lib]);
+    else snprintf(path, sizeof path, "%s/palettes/%s/palette_%04d.bin", hd.dir, lib_name[pkeys[key].lib], pkeys[key].pidx);
     FILE *f = fopen(path, "rb");
     if (!f) return;
     uint8_t d[236 * 4];
