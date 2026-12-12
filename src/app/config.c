@@ -15,6 +15,10 @@ void config_defaults(Config *c) {
     c->modern_keys = 1;
     c->gamepad = 1;
     c->snap_input = 1;
+    c->hd = 0;
+    strcpy(c->hd_folder, "hd");
+    c->hd_window = 720;
+    c->hd_cache_mb = 3072;
 }
 
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
@@ -44,6 +48,14 @@ int config_load(Config *c, const char *path) {
         else if (!strcmp(k, "modern_keys")) c->modern_keys = n != 0;
         else if (!strcmp(k, "gamepad")) c->gamepad = n != 0;
         else if (!strcmp(k, "snap_input")) c->snap_input = n != 0;
+        else if (!strcmp(k, "hd")) c->hd = n != 0;
+        else if (!strcmp(k, "hd_folder")) {
+            char *e2 = v + strlen(v);
+            while (e2 > v && (e2[-1] == '\n' || e2[-1] == '\r' || e2[-1] == ' ' || e2[-1] == '\t')) *--e2 = 0;
+            snprintf(c->hd_folder, sizeof c->hd_folder, "%s", v);
+        }
+        else if (!strcmp(k, "hd_window")) c->hd_window = clampi(n, 480, 4320);
+        else if (!strcmp(k, "hd_cache_mb")) c->hd_cache_mb = clampi(n, 512, 65536);
     }
     fclose(f);
     return 1;
@@ -78,9 +90,19 @@ int config_save(const Config *c, const char *path) {
             "; 1 = gamepad 1 plays player 1, gamepad 2 player 2 (in fights and the sewer race)\n"
             "gamepad = %d\n"
             "; 1 = in fights the game reacts to a key at once instead of on its next animation step\n"
-            "snap_input = %d\n",
+            "snap_input = %d\n"
+            "[hd]\n"
+            "; 1 = draw the game with 4x upscaled art (made from your own copy; see the README)\n"
+            "hd = %d\n"
+            "; the folder holding upscaled\\ and original\\ (relative to this file, or a full path)\n"
+            "hd_folder = %s\n"
+            "; window height in HD mode (4:3): 720 = 960x720; fullscreen always fills the screen\n"
+            "hd_window = %d\n"
+            "; memory for decoded art, in MB\n"
+            "hd_cache_mb = %d\n",
             c->window_scale, c->fullscreen, c->smooth, c->volume,
-            c->enhanced, c->fight_speed, c->direction_delay, c->modern_keys, c->gamepad, c->snap_input);
+            c->enhanced, c->fight_speed, c->direction_delay, c->modern_keys, c->gamepad, c->snap_input,
+            c->hd, c->hd_folder, c->hd_window, c->hd_cache_mb);
     fclose(f);
     return 1;
 }

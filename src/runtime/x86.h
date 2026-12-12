@@ -65,6 +65,10 @@ struct X86 {
     int stop;                       /* set by the host to unwind x86_run */
     uint32_t brk[4]; int nbrk;      /* debugging: CS:IP breakpoints (cs << 16 | ip) */
     void (*on_brk)(X86 *c);
+    /* host hooks: before the instruction at hook_at[k] (cs << 16 | ip) runs, on_hook(c, k) is
+     * called, from interpreted and recompiled code alike (the generator emits x86_hook there) */
+    uint32_t hook_at[32]; int nhook;
+    void (*on_hook)(X86 *c, int id);
     /* recompiled code: per selector index, an array (limit + 1 entries) of the C function that can
      * be entered at each offset (NULL = not an entry). NULL table = interpreter only. */
     x86_fn **code_tab;
@@ -261,6 +265,7 @@ int x86_step(X86 *c);                       /* interpret one instruction; 1 = re
 void x86_interpret(X86 *c);                 /* interpret from CS:IP until a stop/thunk event */
 void x86_far_jump(X86 *c, uint16_t sel, uint16_t ip);
 void x86_note_transfer(X86 *c);             /* remember CS:IP for crash reports */
+void x86_hook(X86 *c, int id);               /* runs c->on_hook */
 static inline bool x86_cs_is_thunk(X86 *c) { return (c->ldt[c->sreg[X86_CS] >> 3].flags & DESC_THUNK) != 0; }
 /* Host -> game call (Pascal: caller pushed arguments already). Runs until the callee returns. */
 void x86_call_far(X86 *c, uint16_t sel, uint16_t ip);

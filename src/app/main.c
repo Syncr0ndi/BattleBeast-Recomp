@@ -21,6 +21,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <windows.h>
 
 #define TITLE "Battle Beast"
 #define BEAST_VERSION "0.1.0"
@@ -40,7 +41,78 @@ static Config cfg;
 static X86 *cpu;
 
 /* ---------------------------------------------------------------- video */
+/* HD mode: the 2560x1920 frame from hd.c, shown through the same 640x480 logical size (mouse
+ * coordinates are unchanged). Windows up to ~1200 px tall get a half-size copy (box filtered,
+ * 1280x960) that the GPU scales from; larger outputs use the full frame. Only the changed area
+ * is filtered and uploaded. The cursor is a texture of its own. */
+static SDL_Texture *hd_tex, *cur_tex;
+static int hd_div = 2;
+static uint32_t *hd_half;
+static const UserCursor *cur_shown;
+static void render_hd(void) {
+    const uint32_t *f = hd_frame();
+    int fw, fh; hd_frame_size(&fw, &fh);
+    int ow, oh; SDL_GetRendererOutputSize(ren, &ow, &oh);
+    int div = oh <= 1200 ? 2 : 1;
+    if (!hd_tex || div != hd_div) {
+        if (hd_tex) SDL_DestroyTexture(hd_tex);
+        hd_div = div;
+        SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");
+        hd_tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, fw / div, fh / div);
+        if (div == 2 && !hd_half) hd_half = malloc((size_t)(fw / 2) * (fh / 2) * 4);
+        int w0 = 0, h0 = 0; (void)w0; (void)h0;
+        /* first upload: everything */
+        if (div == 2) {
+            for (int y = 0; y < fh / 2; y++) for (int x = 0; x < fw / 2; x++) {
+                const uint32_t *p = f + (size_t)(2 * y) * fw + 2 * x;
+                uint32_t a = p[0], b = p[1], c = p[fw], d = p[fw + 1];
+                hd_half[(size_t)y * (fw / 2) + x] = 0xFF000000u | ((((a & 0xFF00FF) + (b & 0xFF00FF) + (c & 0xFF00FF) + (d & 0xFF00FF)) >> 2) & 0xFF00FF)
+                                                    | ((((a & 0xFF00) + (b & 0xFF00) + (c & 0xFF00) + (d & 0xFF00)) >> 2) & 0xFF00);
+            }
+            SDL_UpdateTexture(hd_tex, NULL, hd_half, (fw / 2) * 4);
+        } else SDL_UpdateTexture(hd_tex, NULL, f, fw * 4);
+    } else {
+        int x0, y0, x1, y1;
+        if (hd_frame_dirty(&x0, &y0, &x1, &y1)) {
+            int s = fw / SCREEN_W;                 /* 4 */
+            if (div == 2) {
+                int hs2 = s / 2, hw = fw / 2;
+                for (int y = y0 * hs2; y < y1 * hs2; y++) for (int x = x0 * hs2; x < x1 * hs2; x++) {
+                    const uint32_t *p = f + (size_t)(2 * y) * fw + 2 * x;
+                    uint32_t a = p[0], b = p[1], c = p[fw], d = p[fw + 1];
+                    hd_half[(size_t)y * hw + x] = 0xFF000000u | ((((a & 0xFF00FF) + (b & 0xFF00FF) + (c & 0xFF00FF) + (d & 0xFF00FF)) >> 2) & 0xFF00FF)
+                                                  | ((((a & 0xFF00) + (b & 0xFF00) + (c & 0xFF00) + (d & 0xFF00)) >> 2) & 0xFF00);
+                }
+                SDL_Rect r = { x0 * hs2, y0 * hs2, (x1 - x0) * hs2, (y1 - y0) * hs2 };
+                SDL_UpdateTexture(hd_tex, &r, hd_half + (size_t)r.y * hw + r.x, hw * 4);
+            } else {
+                SDL_Rect r = { x0 * s, y0 * s, (x1 - x0) * s, (y1 - y0) * s };
+                SDL_UpdateTexture(hd_tex, &r, f + (size_t)r.y * fw + r.x, fw * 4);
+            }
+        }
+    }
+    SDL_RenderClear(ren);
+    SDL_RenderCopy(ren, hd_tex, NULL, NULL);
+    const UserCursor *c = mouse_in ? user_current_cursor() : NULL;
+    if (c) {
+        if (c != cur_shown || !cur_tex) {
+            if (cur_tex) SDL_DestroyTexture(cur_tex);
+            SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "nearest");
+            cur_tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, c->w, c->h);
+            SDL_SetTextureBlendMode(cur_tex, SDL_BLENDMODE_BLEND);
+            SDL_UpdateTexture(cur_tex, NULL, c->argb, c->w * 4);
+            cur_shown = c;
+        }
+        SDL_Rect d = { mouse_x - c->hx, mouse_y - c->hy, c->w, c->h };
+        SDL_RenderCopy(ren, cur_tex, NULL, &d);
+    }
+    SDL_RenderPresent(ren);
+    last_render = SDL_GetTicks();
+    cursor_moved = 0;
+}
+
 static void render(void) {
+    if (hd.enabled) { render_hd(); return; }
     const uint8_t *px = g_screen.px;
     for (int y = 0; y < SCREEN_H; y++) {
         const uint8_t *row = px + y * g_screen.pitch;
@@ -387,6 +459,20 @@ int main(int argc, char **argv) {
     for (int i = 1; i + 1 < argc; i++) if (!strcmp(argv[i], "--game")) snprintf(game_dir, sizeof game_dir, "%s", argv[i + 1]);
     if (!game_dir[0] && !launcher_prepare(base, argc, argv, game_dir, sizeof game_dir)) return 1;
 
+    /* HD mode: the upscaled art (set before the window, which then gets the HD size) */
+    if (cfg.hd) {
+        hd.enabled = 1;
+        if (cfg.hd_folder[0] && (cfg.hd_folder[1] == ':' || cfg.hd_folder[0] == '\\' || cfg.hd_folder[0] == '/'))
+            snprintf(hd.dir, sizeof hd.dir, "%s", cfg.hd_folder);
+        else snprintf(hd.dir, sizeof hd.dir, "%s%s", base, cfg.hd_folder);
+        hd.cache_mb = cfg.hd_cache_mb;
+        char probe[700]; snprintf(probe, sizeof probe, "%s/upscaled", hd.dir);
+        DWORD at = GetFileAttributesA(probe);
+        if (at == INVALID_FILE_ATTRIBUTES || !(at & FILE_ATTRIBUTE_DIRECTORY)) {
+            fprintf(stderr, "HD art not found in %s: playing without it\n", hd.dir);
+            hd.enabled = 0;
+        }
+    }
     /* window: an integer multiple of 640x480 that fits the desktop (or the configured one) */
     int scale = cfg.window_scale;
     SDL_Rect usable;
@@ -396,7 +482,12 @@ int main(int argc, char **argv) {
         while (SCREEN_W * (scale + 1) <= usable.w && SCREEN_H * (scale + 1) + 40 <= usable.h) scale++;
     }
     fullscreen = cfg.fullscreen;
-    win = SDL_CreateWindow(TITLE, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, SCREEN_W * scale, SCREEN_H * scale,
+    int win_w = SCREEN_W * scale, win_h = SCREEN_H * scale;
+    if (hd.enabled) {                  /* HD: the configured height at 4:3, if it fits */
+        win_h = cfg.hd_window; win_w = win_h * 4 / 3;
+        while (win_h > 480 && (win_w > usable.w || win_h + 40 > usable.h)) { win_h -= 60; win_w = win_h * 4 / 3; }
+    }
+    win = SDL_CreateWindow(TITLE, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, win_w, win_h,
                            SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));
     if (!win) { fprintf(stderr, "SDL_CreateWindow: %s\n", SDL_GetError()); return 1; }
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, cfg.smooth ? "linear" : "nearest");

@@ -639,6 +639,10 @@ void x86_interpret(X86 *c) {
             uint32_t here = ((uint32_t)c->sreg[X86_CS] << 16) | c->ip;
             for (int k = 0; k < c->nbrk; k++) if (c->brk[k] == here && c->on_brk) c->on_brk(c);
         }
+        if (c->nhook) {
+            uint32_t here = ((uint32_t)c->sreg[X86_CS] << 16) | c->ip;
+            for (int k = 0; k < c->nhook; k++) if (c->hook_at[k] == here) x86_hook(c, k);
+        }
         c->xfer = 0;
         c->interp_insns++;
         if (step(c)) return;

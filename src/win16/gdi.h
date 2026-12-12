@@ -13,6 +13,8 @@ extern Surface g_screen;
 extern uint32_t g_syspal[256];          /* 0x00RRGGBB */
 extern int g_screen_dirty, g_palette_dirty;
 extern uint32_t g_frames;               /* screen updates presented */
+/* HD renderer: a DIB reached the screen (pixel dx+i,dy+j shows DIB pixel xs+i, row top0+j from the top) */
+void hd_dib_to_screen(const uint8_t *bits, int dx, int dy, int w, int h, int xs, int top0, Rect16 b);
 
 enum { OBJ_FREE = 0, OBJ_PEN, OBJ_BRUSH, OBJ_FONT, OBJ_PAL, OBJ_BMP, OBJ_RGN, OBJ_DC };
 

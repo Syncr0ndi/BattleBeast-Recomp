@@ -13,6 +13,11 @@ typedef struct {
     int modern_keys;       /* 0/1 */
     int gamepad;           /* 0/1 */
     int snap_input;        /* 0/1 */
+    /* [hd] (off by default) */
+    int hd;                /* 0/1: draw with the upscaled art */
+    char hd_folder[512];   /* the hd folder (holds upscaled/ and original/); relative to the exe */
+    int hd_window;         /* window height in HD mode (4:3), e.g. 720 = 960x720 */
+    int hd_cache_mb;       /* decoded art kept in memory */
 } Config;
 
 void config_defaults(Config *c);

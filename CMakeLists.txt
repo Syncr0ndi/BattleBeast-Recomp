@@ -37,14 +37,14 @@ endif()
 # CPU runtime (no game code)
 add_library(beast_x86 STATIC
   src/runtime/x86.c src/runtime/x86_interp.c src/runtime/x87.c
-  src/runtime/iso9660.c src/runtime/u8file.c src/runtime/png_write.c)
+  src/runtime/iso9660.c src/runtime/u8file.c src/runtime/png_write.c src/runtime/png_read.c)
 target_include_directories(beast_x86 PUBLIC src/runtime)
 
 # Windows 3.1 environment (no game code)
 add_library(beast_win16 STATIC
   src/win16/win16.c src/win16/ne_load.c src/win16/w16_mem.c src/win16/dos.c src/win16/api_names.c
   src/win16/api_kernel.c src/win16/api_user.c src/win16/api_gdi.c src/win16/api_mmsystem.c
-  src/win16/api_misc.c src/win16/host_win.c src/win16/enhance.c)
+  src/win16/api_misc.c src/win16/host_win.c src/win16/enhance.c src/win16/hd.c)
 target_include_directories(beast_win16 PUBLIC src/win16)
 target_link_libraries(beast_win16 PUBLIC beast_x86 winmm)
 

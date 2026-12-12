@@ -26,7 +26,7 @@ static const struct { const char *name; void *addr; } runtime_symbols[] = {
     SYM(x86_movs), SYM(x86_cmps), SYM(x86_stos), SYM(x86_lods), SYM(x86_scas), SYM(x86_enter),
     SYM(x87_exec), SYM(x86_step), SYM(x86_lseg), SYM(x86_far_xfer), SYM(x86_run_until),
     SYM(x86_enter_other), SYM(x86_interpret), SYM(x86_far_jump), SYM(x86_fatal), SYM(x86_seg_fault),
-    SYM(x86_watch_check), SYM(x86_note_transfer),
+    SYM(x86_watch_check), SYM(x86_note_transfer), SYM(x86_hook),
 };
 
 static char *err_out; static size_t err_cap;
@@ -73,6 +73,7 @@ int recomp_prepare(X86 *c, char *err, size_t errlen) {
 
 /* recompile every mapped code segment that is loaded and not compiled yet; 1 = ok or nothing new */
 static int compile_loaded(X86 *c, char *err, size_t errlen) {
+    win16_resolve_hooks();               /* hook addresses must be known before code is generated */
     if (err && errlen) err[0] = 0;
     clock_t t0 = clock();
     GenSeg segs[64]; int n = 0;

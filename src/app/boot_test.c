@@ -9,6 +9,7 @@
 #include "gdi.h"
 #include "iso9660.h"
 #include "png_write.h"
+#include "png_read.h"
 #include "recomp.h"
 #include "u8file.h"
 #include "win16.h"
@@ -45,6 +46,25 @@ static void present(void) {
         printf("F %u %u %08X %08X\n", g_frames, host_time_ms() - input_t0, h, rh);
     }
     if (max_frames && g_frames + 1 >= max_frames) cpu->stop = 1;
+    if (hd.enabled) {       /* BEAST_HD=<hd folder> [BEAST_HD_SHOTS=dir]: HD frames, half size */
+        const uint32_t *f = hd_frame();
+        static unsigned hn;
+        const char *hdir = getenv("BEAST_HD_SHOTS");
+        if (f && hdir && (hn++ % (unsigned)shot_every) == 0) {
+            int fw, fh; hd_frame_size(&fw, &fh);
+            static uint32_t half[1280 * 960];
+            for (int y = 0; y < fh / 2; y++) for (int x = 0; x < fw / 2; x++) {
+                const uint32_t *p = f + (size_t)(2 * y) * fw + 2 * x;
+                uint32_t a = p[0], b = p[1], c = p[fw], d = p[fw + 1];
+                uint32_t rb = ((a & 0xFF00FF) + (b & 0xFF00FF) + (c & 0xFF00FF) + (d & 0xFF00FF)) >> 2 & 0xFF00FF;
+                uint32_t g = ((a & 0xFF00) + (b & 0xFF00) + (c & 0xFF00) + (d & 0xFF00)) >> 2 & 0xFF00;
+                half[y * (fw / 2) + x] = 0xFF000000u | rb | g;
+            }
+            char path[600];
+            snprintf(path, sizeof path, "%s/hd_%05u.png", hdir, g_frames);
+            png_write_argb(path, half, fw / 2, fh / 2, 1);
+        }
+    }
     if (shots_dir && (shot_n++ % (unsigned)shot_every) == 0) {
         static uint32_t argb[SCREEN_W * SCREEN_H];
         for (int i = 0; i < SCREEN_W * SCREEN_H; i++) argb[i] = 0xFF000000u | g_syspal[g_screen.px[i]];
@@ -216,8 +236,17 @@ static int extract_resources(const char *out, const char *files) {
             uint16_t a_t[] = { h, (uint16_t)i };
             unsigned type = ex_call(r, "RESGETTYPE", a_t, 2) & 0xFFFF;
             uint32_t size = ex_call(r, "RESGETSIZE", a_t, 2);
-            if (type >= 8 && type <= 16) {                 /* streamed (sound): left in the file */
-                printf("  %4u type %2u size %8u (streamed)\n", i, type, size);
+            if (type >= 8 && type <= 16) {                 /* left in the file: RESLOADRESOURCE gives its offset */
+                uint16_t a_off[] = { h, (uint16_t)i, 0, 0 };
+                uint32_t at = ex_call(r, "RESLOADRESOURCE", a_off, 4);
+                printf("  %4u type %2u size %8u (in the file at %u)\n", i, type, size, at);
+                if (type == 12 && size <= 0x800) {         /* a scene palette: RESREADDATA it */
+                    uint16_t a_rd[] = { h, (uint16_t)(size >> 16), (uint16_t)size, scratch, 0x800, (uint16_t)(at >> 16), (uint16_t)at };
+                    memset(cpu->mem + sb + 0x800, 0, 0x800);
+                    uint32_t rr = ex_call(r, "RESREADDATA", a_rd, 7);
+                    if (rr) { snprintf(path, sizeof path, "%s/%04u_t12.bin", dir, i); ex_write(path, sb + 0x800, size); }
+                    else printf("  (RESREADDATA failed)\n");
+                }
                 continue;
             }
             uint16_t a_ld[] = { h, (uint16_t)i, scratch, 0x10 };
@@ -249,6 +278,12 @@ int main(int argc, char **argv) {
         int rc = iso_list(&iso, argc > 3 ? argv[3] : "", list_cb, NULL);
         iso_close(&iso);
         return rc ? 1 : 0;
+    }
+    if (argc >= 4 && !strcmp(argv[1], "--png-roundtrip")) {   /* decoder check: read a PNG, write it back */
+        int w, h;
+        uint32_t *px = png_read_argb(argv[2], &w, &h);
+        if (!px) { fprintf(stderr, "can't read %s\n", argv[2]); return 1; }
+        return png_write_argb(argv[3], px, w, h, 1) ? 0 : 1;
     }
     if (argc < 2) { fprintf(stderr, "usage: %s <game folder>\n", argv[0]); return 2; }
 
@@ -307,6 +342,11 @@ int main(int argc, char **argv) {
     ne_start_exe(exe, W16_GAME_CMDLINE);
     x86_run(c);
     recomp_report(c);
+    hd_stats();
+    if (getenv("BEAST_PALDUMP")) {           /* the screen palette at the end, 256 x 00RRGGBB */
+        FILE *pf = u8fopen(getenv("BEAST_PALDUMP"), "wb");
+        if (pf) { fwrite(g_syspal, 4, 256, pf); fclose(pf); }
+    }
     printf("program ended: exit code %d, %llu instructions (%llu interpreted), %.2f s, %u frames, last frame digest %08X\n",
            W.exit_code, (unsigned long long)c->insns, (unsigned long long)c->interp_insns,
            (double)(clock() - t0) / CLOCKS_PER_SEC, g_frames, frame_digest);

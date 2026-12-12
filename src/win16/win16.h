@@ -65,6 +65,19 @@ typedef struct {
     int snap_input;            /* a fight key press brings the next game tick forward */
 } EnhancedConfig;
 extern EnhancedConfig enh;
+/* HD renderer (hd.c): 4x upscaled art from <dir>/upscaled/<LIBRARY>/<index>.png */
+typedef struct {
+    int enabled;
+    char dir[600];
+    int modern_help;            /* the relabelled help screen when modern keys are on */
+    int cache_mb;               /* decoded art kept in memory */
+} HdConfig;
+extern HdConfig hd;
+void hd_init(void);
+const uint32_t *hd_frame(void);             /* ARGB, hd_frame_size; NULL when off */
+void hd_frame_size(int *w, int *h);
+int hd_frame_dirty(int *x0, int *y0, int *x1, int *y1);   /* area changed by the last hd_frame (1x) */
+void hd_stats(void);
 void enh_init(void);
 void enh_tick(void);
 int enh_fight_active(void);
@@ -176,6 +189,11 @@ uint16_t win16_thunk_far(const char *module, const char *name, uint16_t *off);
 /* Call a game callback (FAR PASCAL). `args` are 16-bit words in declaration order (a DWORD is two
  * words, high word first). All registers except DX:AX are preserved. Returns DX:AX. */
 uint32_t win16_callback(uint32_t fp, const uint16_t *args, int nwords);
+/* host hooks on game code: fn runs before the instruction at module:seg:off (register before the
+ * module is compiled; win16_resolve_hooks turns them into CS:IP for loaded modules) */
+typedef void (*W16Hook)(X86 *c);
+void win16_add_hook(const char *module, int seg, uint16_t off, W16Hook fn);
+void win16_resolve_hooks(void);
 uint16_t win16_dgroup_of(uint16_t code_sel);
 
 /* USER message queue (api_user.c) and MMSYSTEM timing (api_mmsystem.c) */

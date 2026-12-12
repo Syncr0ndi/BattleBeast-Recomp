@@ -14,6 +14,7 @@ static uint32_t recent[64];
 static unsigned recent_pos;
 static int call_depth;
 
+void x86_hook(X86 *c, int id) { if (c->on_hook) c->on_hook(c, id); }
 void x86_note_transfer(X86 *c) { recent[recent_pos++ & 63] = ((uint32_t)c->sreg[X86_CS] << 16) | c->ip; }
 
 /* ---------------------------------------------------------------- ALU by index */

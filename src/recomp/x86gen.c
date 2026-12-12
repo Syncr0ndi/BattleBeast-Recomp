@@ -824,6 +824,8 @@ char *x86gen_build(X86 *c, const GenSeg *gs, int nsegs, GenStats *st, size_t *le
                 if (s->label[in->ip]) sb_printf(&g->out, "L_%04X: ", in->ip);
                 else sb_puts(&g->out, "    ");
                 g->ip0 = in->ip; g->cur = in;
+                for (int hk = 0; hk < g->c->nhook; hk++)
+                    if (g->c->hook_at[hk] == ((uint32_t)s->sel << 16 | in->ip)) sb_printf(&g->out, "x86_hook(c, %d);\n    ", hk);
                 uint16_t len0 = in->len;
                 emit_insn(g);
                 st->insns++;

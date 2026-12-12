@@ -609,6 +609,8 @@ static int dib_draw(DC16 *d, int xd, int yd, int wd, int hd, int xs, int ys, int
     if (!wd || !hd || !ws || !hs) return 0;
     /* source rectangle: ys counts from the bottom of the DIB */
     int ytop0 = di.h - ys - hs;
+    if (!d->memory && wd == ws && hd == hs && !flipx && !flipy && di.bpp == 8)
+        hd_dib_to_screen(bits, xd + ox, yd + oy, wd, hd, xs, ytop0, b);
     for (int j = 0; j < hd; j++) {
         int dy = yd + oy + j;
         if (dy < b.top || dy >= b.bottom) continue;

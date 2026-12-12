@@ -40,6 +40,7 @@ void win16_init(X86 *c, const char *game_dir) {
     api_mmsystem_register();
     api_misc_register();
     enh_init();
+    hd_init();
 }
 
 static void trace_call(X86 *c, NEMod *m, int ord, const ApiName *n) {
@@ -121,6 +122,28 @@ void win16_thunk(X86 *c) {
      * bases, as returning from KERNEL to the program does on Windows */
     for (int s = 0; s < 6; s++) if (s != X86_CS) c->sbase[s] = c->ldt[c->sreg[s] >> 3].base;
     if (!a.no_ret) x86_retf(c, (unsigned)a.argbytes);
+}
+
+static struct { char module[12]; int seg; uint16_t off; W16Hook fn; } hooks[32];
+static int nhooks;
+static int hook_slot[32];                 /* c->hook_at index -> hooks[] index */
+static void on_hook(X86 *c, int id) { hooks[hook_slot[id]].fn(c); }
+void win16_add_hook(const char *module, int seg, uint16_t off, W16Hook fn) {
+    if (nhooks >= 32) return;
+    snprintf(hooks[nhooks].module, sizeof hooks[nhooks].module, "%s", module);
+    hooks[nhooks].seg = seg; hooks[nhooks].off = off; hooks[nhooks].fn = fn;
+    nhooks++;
+}
+void win16_resolve_hooks(void) {
+    X86 *c = W.c;
+    c->nhook = 0;
+    for (int i = 0; i < nhooks; i++) {
+        NEMod *m = win16_find_module(hooks[i].module);
+        if (!m || hooks[i].seg < 1 || hooks[i].seg > m->nseg || !m->seg[hooks[i].seg].sel) continue;
+        hook_slot[c->nhook] = i;
+        c->hook_at[c->nhook++] = ((uint32_t)m->seg[hooks[i].seg].sel << 16) | hooks[i].off;
+    }
+    c->on_hook = c->nhook ? on_hook : NULL;
 }
 
 uint32_t win16_callback(uint32_t fp, const uint16_t *args, int nwords) {
