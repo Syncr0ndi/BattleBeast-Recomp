@@ -8,6 +8,10 @@
  * - The plug-in's key table (written by KBD_SETKEY) is at BATTLE:[2FA2h]: per player 6 pairs of
  *   (virtual key, action bits); bits 10h up, 20h down, 40h right, 80h left, 01h button 1,
  *   02h button 2. Defaults: player 1 F V B C 1 2, player 2 arrows 9 0.
+ * - Outside fights (the sewer race, the order form) the player's own key-to-joystick mode reads
+ *   the keys: on while byte [5A56h] of its data segment is set, with a table at [40BCh] of 4
+ *   bytes per virtual key (player 0/1, ready flag, action bits as above), handled at
+ *   BEAST 2:4E8A (key down) and 2:4F18 (key up).
  * - On releasing one of two held direction keys the plug-in waits 200 ms (BATTLE 1:310C
  *   PUSH 00C8h, the timer that later calls KBD_TIMEOUT) before acting on the remaining one.
  *
@@ -16,8 +20,9 @@
  *   play faster; cutscenes keep their lip sync; sound output is never sped up).
  * - direction_delay: shortens that 200 ms wait (patched in the loaded plug-in before it is
  *   recompiled, after checking the original bytes).
- * - modern_keys: during fights WASD+G/H (player 1), arrows+K/L (player 2) and P (pause) press
- *   the keys the game has assigned to those actions; the game's own fight keys are unused.
+ * - modern_keys: whenever the game reads keys as fight controls (fights, the sewer race),
+ *   WASD+G/H (player 1) and arrows+K/L (player 2) press the keys the game has assigned to those
+ *   actions, the game's own keys are unused, and in fights P pauses.
  * - gamepads: pad 1 plays player 1, pad 2 player 2, through the same assigned keys. */
 #include "win16.h"
 #include <stdio.h>
@@ -51,6 +56,31 @@ int enh_fight_active(void) {
     return fsel && (fsel | 7) == (battle->seg[1].sel | 7);
 }
 
+/* the player's key-to-joystick mode (the sewer race, the order form) */
+#define PLAYER_JOY_ON  0x5A56
+#define PLAYER_JOY_TAB 0x40BC
+static int player_joy_ok(void) {           /* the key-down handler of this BEAST.EXE, as expected */
+    static int ok = -1;
+    NEMod *m = player_mod();
+    if (ok < 0 && m && m->nseg >= 2) {
+        static const uint8_t sig[] = { 0x81, 0xC6, 0xBC, 0x40 };   /* 2:4EAC ADD SI,40BCh */
+        const uint8_t *c = W.c->mem + ((x86_sel_base(W.c, m->seg[2].sel) + 0x4EAC) & X86_MEM_MASK);
+        ok = !memcmp(c, sig, sizeof sig);
+        if (!ok) fprintf(stderr, "[enh] BEAST.EXE is not the expected version: modern keys in fights only\n");
+    }
+    return ok > 0;
+}
+static const uint8_t *player_joy_entry(int vk) {
+    return W.c->mem + ((x86_sel_base(W.c, player_mod()->hinst) + PLAYER_JOY_TAB + vk * 4) & X86_MEM_MASK);
+}
+static int player_joy_active(void) {
+    NEMod *m = player_mod();
+    if (!m || !m->hinst || !player_joy_ok()) return 0;
+    return W.c->mem[(x86_sel_base(W.c, m->hinst) + PLAYER_JOY_ON) & X86_MEM_MASK] != 0;
+}
+/* how the game reads fight controls right now: 2 fight, 1 key-to-joystick mode, 0 not at all */
+static int input_mode(void) { return enh_fight_active() ? 2 : player_joy_active() ? 1 : 0; }
+
 /* the plug-in's per-fighter state: ctx = BATTLE:[6038h], fighter p at ctx + 14h + p * 569h */
 #define BATTLE_CTX 0x6038
 static const uint8_t *fighter(int p) {
@@ -65,6 +95,10 @@ static const uint8_t *fighter(int p) {
 
 /* the virtual key the game has assigned to `action` for player p (0/1) */
 static int game_key(int p, int action) {
+    if (!enh_fight_active() && player_joy_active()) {
+        for (int vk = 1; vk < 256; vk++) { const uint8_t *e = player_joy_entry(vk); if (e[0] == p && e[2] == action) return vk; }
+        return 0;
+    }
     NEMod *b = battle_mod();
     if (b && b->hinst) {
         const uint8_t *t = W.c->mem + ((x86_sel_base(W.c, b->hinst) + BATTLE_KEYS + p * 12) & X86_MEM_MASK);
@@ -170,36 +204,47 @@ static int enh_key_route(int vk, int down, int scancode) {
         return gvk;
     }
     if (!down && swallowed[vk]) { swallowed[vk] = 0; return 0; }
-    if (down && enh.enabled && enh.modern_keys && enh_fight_active()) {
+    int mode;
+    if (down && enh.enabled && enh.modern_keys && (mode = input_mode())) {
         for (size_t i = 0; i < sizeof modern / sizeof *modern; i++)
-            if (modern[i].vk == vk) {
+            if (modern[i].vk == vk && (modern[i].player >= 0 || mode == 2)) {
                 int gvk = modern[i].player < 0 ? modern[i].action : game_key(modern[i].player, modern[i].action);
                 if (!gvk) break;
                 if (!modern_down[vk]) modern_down[vk] = gvk;
                 user_input_key(gvk, 1, 0);        /* repeats pass on like held keys do */
                 return gvk;
             }
-        if (key_action(vk)) { swallowed[vk] = 1; return 0; }   /* an original fight key: unused now */
+        if (key_action(vk)) { swallowed[vk] = 1; return 0; }   /* an original control key: unused now */
     }
     user_input_key(vk, down, scancode);
     return vk;
 }
 
 /* ---------------------------------------------------------------- gamepads */
-static uint8_t pad_held[2][256];                  /* game keys held by each pad */
+static int pad_vk[2][8];                          /* game key each pad action is holding down */
+static unsigned pad_last[2];
+static int bit_index(int action) { int i = 0; while (action > 1) { action >>= 1; i++; } return i; }
 static void pad_set(int p, int action, int on) {
-    int gvk = game_key(p, action);
-    if (!gvk) return;
-    if (on && !pad_held[p][gvk]) { pad_held[p][gvk] = 1; user_input_key(gvk, 1, 0); if (action & 0xF0) snap_sprites(); }
-    else if (!on && pad_held[p][gvk]) { pad_held[p][gvk] = 0; user_input_key(gvk, 0, 0); }
+    int *held = &pad_vk[p][bit_index(action)];
+    if (on && !*held) {
+        int gvk = game_key(p, action);
+        if (!gvk) return;
+        *held = gvk; user_input_key(gvk, 1, 0);
+        if ((action & 0xF0) && enh_fight_active()) snap_sprites();
+    } else if (!on && *held) { user_input_key(*held, 0, 0); *held = 0; }
+}
+static void pad_release_all(void) {
+    for (int p = 0; p < 2; p++) {
+        for (int i = 0; i < 8; i++) if (pad_vk[p][i]) { user_input_key(pad_vk[p][i], 0, 0); pad_vk[p][i] = 0; }
+        pad_last[p] = 0;
+    }
 }
 /* pad p (0/1): directions and buttons as a bit set of actions; called on every pad change */
 void enh_pad(int p, unsigned actions) {
     if (p < 0 || p > 1 || !enh.gamepad) return;
-    static unsigned last[2];
-    if (!enh_fight_active()) actions = 0;         /* pads play fights; menus use the mouse */
-    unsigned ch = actions ^ last[p];
-    last[p] = actions;
+    if (!input_mode()) actions = 0;               /* pads play fights and the race; menus use the mouse */
+    unsigned ch = actions ^ pad_last[p];
+    pad_last[p] = actions;
     static const int order[] = { A_UP, A_DOWN, A_LEFT, A_RIGHT, A_B1, A_B2 };
     for (int i = 0; i < 6; i++) if (ch & order[i]) pad_set(p, order[i], (actions & order[i]) != 0);
 }
@@ -214,10 +259,28 @@ void enh_tick(void) {
         if (from >= 0) { long now = (long)host_time_ms(); W.trace_api = now >= from && now < to; }
     }
     int f = enh_fight_active();
+    if (hook_log && player_mod()) {        /* the player's filter pointer (research aid) */
+        static uint32_t lastp = 1;
+        uint32_t lin = (x86_sel_base(W.c, player_mod()->hinst) + PLAYER_FILTER_PTR) & X86_MEM_MASK, v;
+        memcpy(&v, W.c->mem + lin, 4);
+        if (v != lastp) { fprintf(stderr, "[enh] %u filter %04X:%04X\n", host_time_ms(), v >> 16, v & 0xFFFF); lastp = v; }
+        static char lastk[1200];
+        char now[1200]; int n = 0;
+        uint32_t pb = x86_sel_base(W.c, player_mod()->hinst);
+        n += snprintf(now, sizeof now, " mode %d:", W.c->mem[(pb + 0x5A56) & X86_MEM_MASK]);
+        for (int vk = 0; vk < 256 && n < 1150; vk++) {
+            const uint8_t *e = W.c->mem + ((pb + 0x40BC + vk * 4) & X86_MEM_MASK);
+            if (e[2]) n += snprintf(now + n, sizeof now - n, " %02X=p%d/%02X", vk, e[0], e[2]);
+        }
+        if (strcmp(now, lastk)) { fprintf(stderr, "[enh] %u joy:%s\n", host_time_ms(), now); strcpy(lastk, now); }
+    }
     if (f != was) {
         if (hook_log) fprintf(stderr, "[enh] %u fight %s\n", host_time_ms(), f ? "starts" : "ends");
-        if (!f) { enh_pad(0, 0); enh_pad(1, 0); }
         was = f;
+    }
+    {   static int was_mode;                 /* pads let go when the game stops reading controls */
+        int m = input_mode();
+        if (m != was_mode) { pad_release_all(); was_mode = m; }
     }
     host_game_speed = enh.enabled && f ? enh.fight_speed : 1.0;
     if (hook_log && f) {                  /* player state changes (research aid) */
