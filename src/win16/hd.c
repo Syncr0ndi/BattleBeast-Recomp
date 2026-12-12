@@ -19,6 +19,7 @@
 #include "gdi.h"
 #include "../runtime/png_read.h"
 #include "../runtime/lz.h"
+#include "../runtime/png_write.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -47,6 +48,8 @@ static uint16_t retf_arg16(X86 *c, int n) {       /* argument word n bytes above
 }
 
 /* ---------------------------------------------------------------- libraries and resources */
+typedef struct Bmp1 { uint32_t lin, fp; int w, h; uint8_t *idx, *op; uint32_t used; } Bmp1;
+static int decode1(uint32_t lin, Bmp1 *b);
 #define MAXLIB 64
 static char lib_name[MAXLIB][16];
 static int nlib;
@@ -65,25 +68,34 @@ static int lib_id(const char *dos_path) {
 }
 
 /* bitmap identity: linear address of a loaded bitmap -> (library, index, fingerprint) */
-typedef struct { uint32_t lin; int lib, index; uint32_t fp; } BmpId;
+typedef struct { uint32_t lin; int lib, index; uint32_t fp; uint8_t snap[96]; uint8_t *orig; int ow, oh; } BmpId;
 #define IDN 8192
 static BmpId ids[IDN];
 
+/* a bitmap's pixels: the far pointer at +10h (sprite sets keep them in a block of their own;
+ * a loaded resource points right behind its header) */
+static uint32_t bmp_data(uint32_t lin) {
+    uint32_t d = far_lin(lin + 0x10);
+    return d ? d : lin + mrd16(lin);
+}
 /* header + samples spread over the whole pixel data (two pictures of one size can share their
  * first rows, and the game reuses memory for the next scene's pictures) */
 static uint32_t fingerprint(uint32_t lin) {
     const uint8_t *m = W.c->mem;
     uint32_t h = 2166136261u;
 #define FP(b) (h = (h ^ (b)) * 16777619u)
-    for (int i = 0; i < 16; i++) FP(m[(lin + i) & X86_MEM_MASK]);
-    uint32_t data = lin + mrd16(lin);
+    for (int i = 2; i < 10; i++) FP(m[(lin + i) & X86_MEM_MASK]);   /* size and format only: the rest is bookkeeping */
+    uint32_t data = bmp_data(lin);
     int stride = mrd16(lin + 4), rows = mrd16(lin + 6);
     if (mrd16(lin + 8) & 0x8000) {               /* run-length rows: the row table and a few rows */
         int n = rows > 1024 ? 1024 : rows;
         for (int i = 0; i < 2 * n; i++) FP(m[(data + i) & X86_MEM_MASK]);
-        for (int r = 0; r < 8 && rows; r++) {
-            uint32_t o = data + mrd16(data + 2 * (uint32_t)(r * rows / 8));
-            for (int i = 0; i < 32; i++) FP(m[(o + i) & X86_MEM_MASK]);
+        for (int r = 0; r < 8 && rows; r++) {    /* only bytes inside the picture: up to the next row */
+            uint32_t ro = mrd16(data + 2 * (uint32_t)(r * rows / 8)), next = 0xFFFFFFFFu;
+            for (int q = 0; q < n; q++) { uint32_t v = mrd16(data + 2 * (uint32_t)q); if (v > ro && v < next) next = v; }
+            if (next == 0xFFFFFFFFu) continue;
+            uint32_t len = next - ro < 32 ? next - ro : 32;
+            for (uint32_t i = 0; i < len; i++) FP(m[(data + ro + i) & X86_MEM_MASK]);
         }
     } else {
         uint32_t n = (uint32_t)stride * rows;
@@ -91,6 +103,26 @@ static uint32_t fingerprint(uint32_t lin) {
     }
 #undef FP
     return h;
+}
+/* the same pictures by content (fingerprint), for copies the game makes of loaded bitmaps */
+typedef struct { uint32_t fp; int lib, index; } FpId;
+#define FPN 32768
+static FpId fpids[FPN];
+static void fp_put(uint32_t fp, int lib, int index) {
+    uint32_t h = (fp * 2654435761u) >> 17;
+    for (int i = 0; i < FPN; i++) {
+        FpId *e = &fpids[(h + i) & (FPN - 1)];
+        if (!e->fp || e->fp == fp) { e->fp = fp; e->lib = lib; e->index = index; return; }
+    }
+}
+static const FpId *fp_get(uint32_t fp) {
+    uint32_t h = (fp * 2654435761u) >> 17;
+    for (int i = 0; i < FPN; i++) {
+        const FpId *e = &fpids[(h + i) & (FPN - 1)];
+        if (!e->fp) return NULL;
+        if (e->fp == fp) return e;
+    }
+    return NULL;
 }
 static BmpId *id_slot(uint32_t lin) {
     uint32_t h = (lin * 2654435761u) >> 19;
@@ -121,16 +153,25 @@ static void hook_res_load(X86 *c) {              /* BEASTR02 RESLOADRESOURCE, at
     uint16_t h = retf_arg16(c, 10), index = retf_arg16(c, 8);
     int lib = -1;
     for (int i = 0; i < 32; i++) if (open_libs[i].handle == h) lib = open_libs[i].lib;
-    if (lib < 0) return;
     uint32_t lin = lin_of(sel, off);
+    if (lib < 0) { if (hd_log) fprintf(stderr, "[hd] load %d from unknown handle %04X (%dx%d)\n", index, h, mrd16(lin + 2), mrd16(lin + 6)); return; }
     if (mrd16(lin) != 20) return;                 /* not a bitmap */
     BmpId *e = id_slot(lin);
     e->lin = lin; e->lib = lib; e->index = index; e->fp = fingerprint(lin);
+    /* full pictures keep their pixels as loaded: the game paints on some of them later (the
+     * opening's dripping goo), and those changed pixels must not be covered by the art */
+    free(e->orig); e->orig = NULL;
+    if (!(mrd16(lin + 8) & 0x8000)) {
+        Bmp1 t; memset(&t, 0, sizeof t);
+        if (decode1(lin, &t)) { e->orig = t.idx; e->ow = t.w; e->oh = t.h; free(t.op); }
+    }
+    for (int i = 0; i < 96; i++) e->snap[i] = W.c->mem[(lin + i) & X86_MEM_MASK];
+    fp_put(e->fp, lib, index);
     hd_request(lib, index);
 }
 
 /* ---------------------------------------------------------------- 1x bitmaps (decoded) */
-typedef struct { uint32_t lin, fp; int w, h; uint8_t *idx, *op; uint32_t used; } Bmp1;
+
 #define B1N 512
 static Bmp1 b1[B1N];
 static uint32_t tick;
@@ -139,7 +180,7 @@ static int decode1(uint32_t lin, Bmp1 *b) {
     const uint8_t *m = W.c->mem;
     int w = mrd16(lin + 2), stride = mrd16(lin + 4), h = mrd16(lin + 6), flags = mrd16(lin + 8);
     if (w <= 0 || h <= 0 || w > 4096 || h > 4096) return 0;
-    uint32_t data = lin + 20;
+    uint32_t data = bmp_data(lin);
     b->w = w; b->h = h;
     b->idx = calloc((size_t)w * h, 1); b->op = calloc((size_t)w * h, 1);
     if (flags & 0x8000) {
@@ -547,11 +588,38 @@ static void hook_fill(X86 *c) {                  /* 1:3108 (colour, h, w, y, x, 
         }
 }
 /* the HD art for a bitmap at linear address bl (unpacked now if it isn't in memory) */
-static HdImg *art_for(uint32_t bl, const Bmp1 *b, int *lib) {
+static HdImg *art_for(uint32_t bl, const Bmp1 *b, int *lib, const uint8_t **orig) {
     BmpId *id = id_slot(bl);
-    if (id->lin != bl || id->fp != b->fp) return NULL;
-    *lib = pal_key(id->lib, id->index);
-    HdImg *e = hd_load(id->lib, id->index);
+    int L, I;
+    *orig = NULL;
+    if (id->lin == bl && id->fp == b->fp) { L = id->lib; I = id->index; }
+    else if (id->lin == bl && id->orig && id->ow == b->w && id->oh == b->h) {   /* painted on since */
+        L = id->lib; I = id->index; *orig = id->orig;
+    }
+    else {
+        const FpId *f = fp_get(b->fp);          /* a copy of a loaded picture */
+        if (!f) {
+            if (hd_log) fprintf(stderr, "[hd] no art: %dx%d bitmap at %06X is unknown\n", b->w, b->h, bl);
+            static char seen[64][16]; static int nseen;
+            char key[16]; snprintf(key, sizeof key, "%dx%d", b->w, b->h);
+            int dup = 0; for (int q = 0; q < nseen; q++) dup |= !strcmp(seen[q], key);
+            if (getenv("BEAST_HD_DUMPUNKNOWN") && !dup && nseen < 64) {
+                fprintf(stderr, "[hd] unknown %s header:", key);
+                for (int q = 0; q < 24; q++) fprintf(stderr, " %02X", W.c->mem[(bl + q) & X86_MEM_MASK]);
+                fprintf(stderr, "\n");
+                strcpy(seen[nseen++], key);
+                uint32_t *im = malloc(sizeof(uint32_t) * b->w * b->h);
+                for (int q = 0; q < b->w * b->h; q++) im[q] = b->op[q] ? 0xFF000000u | g_syspal[b->idx[q]] : 0xFFFF00FFu;
+                char path[300]; snprintf(path, sizeof path, "%s/unknown_%s.png", getenv("BEAST_HD_DUMPUNKNOWN"), key);
+                png_write_argb(path, im, b->w, b->h, 1);
+                free(im);
+            }
+            return NULL;
+        }
+        L = f->lib; I = f->index;
+    }
+    *lib = pal_key(L, I);
+    HdImg *e = hd_load(L, I);
     if (e && e->state == HD_READY && e->w == b->w * S4 && e->h == b->h * S4) { e->used = tick; return e; }
     return NULL;
 }
@@ -573,7 +641,8 @@ static void hook_blit(X86 *c) {                  /* 1:1EF0 / 1:2848 / 1:1956 */
     int mirror = (flags & 0xFF) != 0;
     if (hd_log > 1) fprintf(stderr, "[hd] blit %dx%d dst %d,%d src %d,%d flags %04X bmp %dx%d\n", w, h, dx, dy, sx, sy, flags, b->w, b->h);
     int lib = -1;
-    HdImg *art = art_for(bl, b, &lib);
+    const uint8_t *orig;
+    HdImg *art = art_for(bl, b, &lib, &orig);
     if (art) st_art++; else st_noart++;
     /* 1x: the predicted pixels */
     for (int j = 0; j < h; j++) {
@@ -585,8 +654,9 @@ static void hook_blit(X86 *c) {                  /* 1:1EF0 / 1:2848 / 1:1956 */
             int k = ty * cb.stride + tx;
             if (!b->op[by * b->w + bx]) continue;
             cb.m1[k] = b->idx[by * b->w + bx];
-            cb.lib[k] = art ? (int8_t)lib : -1;
-            if (!art) cb_block(tx, ty, pal_rgb(b->idx[by * b->w + bx]));
+            int painted = orig && orig[by * b->w + bx] != b->idx[by * b->w + bx];
+            cb.lib[k] = art && !painted ? (int8_t)lib : -1;
+            if (!art || painted) cb_block(tx, ty, pal_rgb(b->idx[by * b->w + bx]));
         }
     }
     if (!art) return;
@@ -610,6 +680,7 @@ static void hook_blit(X86 *c) {                  /* 1:1EF0 / 1:2848 / 1:1956 */
                     /* destination column: dx*4 + offset of ax within the source columns */
                     int tx4 = mirror ? dx * S4 + ((b->w - sx) * S4 - 1 - ax) : dx * S4 + (ax - sx * S4);
                     if (tx4 < 0 || tx4 >= W4) continue;
+                    if (orig && orig[by * b->w + (ax >> 2)] != b->idx[by * b->w + (ax >> 2)]) continue;
                     over(drow + tx4, src[ax]);
                 }
             }
@@ -639,11 +710,11 @@ void hd_dib_to_screen(const uint8_t *bits, int dx, int dy, int w, int h, int xs,
     uint32_t lin = (uint32_t)(bits - W.c->mem);
     int ours = lin == cb.data && cb.m1;
     /* a whole bitmap straight to the screen (scene backgrounds at scene start) */
-    Bmp1 *bm = NULL; HdImg *art = NULL; int alib = -1;
+    Bmp1 *bm = NULL; HdImg *art = NULL; int alib = -1; const uint8_t *borig = NULL;
     if (!ours) {
         BmpId *e = id_slot(lin - 20);
-        if (e->lin == lin - 20 && (bm = bmp1(lin - 20)) != NULL && bm->fp == e->fp) art = art_for(lin - 20, bm, &alib);
-        else bm = NULL;
+        int known = mrd16(lin - 20) == 20 && ((e->lin == lin - 20 && (e->fp == fingerprint(lin - 20) || e->orig)) || fp_get(fingerprint(lin - 20)));
+        if (known && (bm = bmp1(lin - 20)) != NULL) art = art_for(lin - 20, bm, &alib, &borig);
         if (hd_log) fprintf(stderr, "[hd] other DIB at %d,%d %dx%d src %d,%d%s%s\n", dx, dy, w, h, xs, top0,
                             bm ? " (a known bitmap)" : "", art ? " with art" : "");
     }
@@ -658,7 +729,7 @@ void hd_dib_to_screen(const uint8_t *bits, int dx, int dy, int w, int h, int xs,
                 put_block(x, y, cb.px + (size_t)sy * S4 * cb.stride * S4 + (size_t)sx * S4, cb.stride * S4, cb.m1[c1], cb.lib[c1]);
             } else if (bm && sx >= 0 && sx < bm->w && sy >= 0 && sy < bm->h) {
                 int r = bm->idx[sy * bm->w + sx];
-                if (art) {
+                if (art && !(borig && borig[sy * bm->w + sx] != r)) {
                     uint32_t blk4[S4 * S4];
                     for (int v = 0; v < S4; v++) for (int u = 0; u < S4; u++) {
                         uint32_t q = img_px(art, sx * S4 + u, sy * S4 + v);
@@ -797,6 +868,10 @@ void hd_stats(void) {
             (long long)(hd_bytes >> 20), (unsigned long long)st_loads, st_load_us / 1000.0);
 }
 
+static void probe_key(X86 *c) { (void)c; fprintf(stderr, "[hd] probe RESLOADKEYRESOURCE\n"); }
+static void probe_expand(X86 *c) { (void)c; fprintf(stderr, "[hd] probe RESEXPANDBITMAP\n"); }
+static void probe_copy(X86 *c) { (void)c; fprintf(stderr, "[hd] probe RESCOPYRESOURCE\n"); }
+static void probe_load(X86 *c) { (void)c; fprintf(stderr, "[hd] probe RESLOADRESOURCE\n"); }
 void hd_init(void) {
     hd_log = getenv("BEAST_HDLOG") ? atoi(getenv("BEAST_HDLOG")) : 0;
     hd_debug = getenv("BEAST_HD_DEBUG") != NULL;
@@ -805,6 +880,12 @@ void hd_init(void) {
     hs = calloc((size_t)HW * HH, 4);
     out = calloc((size_t)HW * HH, 4);
     for (int i = 0; i < SCREEN_W * SCREEN_H; i++) { ref[i] = -2; slib[i] = -1; dirty[i] = 1; shown[i] = -1; }
+    if (getenv("BEAST_HD_PROBE")) {
+        win16_add_hook("BEASTR02", 1, 0x0F52, probe_key);
+        win16_add_hook("BEASTR02", 1, 0x0D82, probe_expand);
+        win16_add_hook("BEASTR02", 1, 0x0BB8, probe_copy);
+        win16_add_hook("BEASTR02", 1, 0x10E6, probe_load);
+    }
     win16_add_hook("BEASTR02", 1, 0x13A1, hook_res_open);
     win16_add_hook("BEASTR02", 1, 0x12C5, hook_res_load);
     win16_add_hook("BEASTS02", 1, 0x3712, hook_compose_begin);
