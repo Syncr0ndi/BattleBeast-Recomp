@@ -14,6 +14,7 @@ void config_defaults(Config *c) {
     c->direction_delay = 60;
     c->modern_keys = 1;
     c->gamepad = 1;
+    c->snap_input = 1;
 }
 
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
@@ -42,6 +43,7 @@ int config_load(Config *c, const char *path) {
         else if (!strcmp(k, "direction_delay")) c->direction_delay = clampi(n, 1, 200);
         else if (!strcmp(k, "modern_keys")) c->modern_keys = n != 0;
         else if (!strcmp(k, "gamepad")) c->gamepad = n != 0;
+        else if (!strcmp(k, "snap_input")) c->snap_input = n != 0;
     }
     fclose(f);
     return 1;
@@ -72,9 +74,11 @@ int config_save(const Config *c, const char *path) {
             "; 1 = in fights also WASD + J/K for player 1, arrows + numpad 1/2 for player 2\n"
             "modern_keys = %d\n"
             "; 1 = gamepad 1 plays player 1, gamepad 2 player 2 (in fights)\n"
-            "gamepad = %d\n",
+            "gamepad = %d\n"
+            "; 1 = in fights the game reacts to a key at once instead of on its next animation step\n"
+            "snap_input = %d\n",
             c->window_scale, c->fullscreen, c->smooth, c->volume,
-            c->enhanced, c->fight_speed, c->direction_delay, c->modern_keys, c->gamepad);
+            c->enhanced, c->fight_speed, c->direction_delay, c->modern_keys, c->gamepad, c->snap_input);
     fclose(f);
     return 1;
 }

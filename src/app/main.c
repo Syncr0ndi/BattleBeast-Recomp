@@ -426,6 +426,7 @@ int main(int argc, char **argv) {
     c->cycles = 20000;
     enh.enabled = cfg.enhanced; enh.fight_speed = cfg.fight_speed / 100.0;
     enh.direction_delay_ms = cfg.direction_delay; enh.modern_keys = cfg.modern_keys; enh.gamepad = cfg.gamepad;
+    enh.snap_input = cfg.snap_input;
     win16_init(c, game_dir);
     user_host.pump = pump;
     user_host.present = present;

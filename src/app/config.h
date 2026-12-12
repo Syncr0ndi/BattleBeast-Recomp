@@ -12,6 +12,7 @@ typedef struct {
     int direction_delay;   /* ms 1-200 (original 200) */
     int modern_keys;       /* 0/1 */
     int gamepad;           /* 0/1 */
+    int snap_input;        /* 0/1 */
 } Config;
 
 void config_defaults(Config *c);

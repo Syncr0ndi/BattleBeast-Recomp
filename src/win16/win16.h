@@ -62,6 +62,7 @@ typedef struct {
     int direction_delay_ms;    /* wait after releasing one of two direction keys (original 200) */
     int modern_keys;           /* WASD+J/K and arrows+numpad 1/2 during fights */
     int gamepad;               /* pads 1/2 play players 1/2 in fights */
+    int snap_input;            /* a fight key press brings the next game tick forward */
 } EnhancedConfig;
 extern EnhancedConfig enh;
 void enh_init(void);

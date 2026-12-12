@@ -26,7 +26,7 @@
 
 unsigned host_time_ms(void);
 
-EnhancedConfig enh = { 0, 1.3, 60, 1, 1 };
+EnhancedConfig enh = { 0, 1.3, 60, 1, 1, 1 };
 static int hook_log;
 
 #define PLAYER_FILTER_PTR 0x0E3C      /* BEAST.EXE: RT_039's far pointer to the fight filter */
@@ -74,6 +74,59 @@ static int game_key(int p, int action) {
     return 0;
 }
 
+/* ---------------------------------------------------------------- input snapping
+ * Attacks start a new sprite script, which the Sprite library runs at once: they already react
+ * within a frame. Walking and turning keep the beast's current animation and wait for its next
+ * frame time, up to one animation step (~125 ms). With snap_input a fresh direction press makes
+ * the waiting sprites' next frame due now.
+ * Sprite library (BEASTS02) facts: the sprite manager (1:0024) keeps its context pointer at
+ * [0044h]; the context lists sprite object pointers from [ctx+4] to [ctx+2]; a sprite's next
+ * frame time is the dword at +18h (timeGetTime), its script pointer at +34h, active at +5Bh,
+ * paused at +5Ch (1:35CC compares the time; 1:0024 runs active, unpaused sprites). */
+#define SPRITE_CTX 0x0044
+static NEMod *sprite_mod(void) { static NEMod *m; return mod(&m, "BEASTS02"); }
+static int sprite_ok(void) {               /* the frame-time check of this BEASTS02, as expected */
+    static int ok = -1;
+    NEMod *s = sprite_mod();
+    if (ok < 0 && s && s->nseg >= 1) {
+        static const uint8_t sig[] = { 0x8B, 0x44, 0x18, 0x8B, 0x54, 0x1A };   /* 1:35E2 MOV AX,[SI+18]; MOV DX,[SI+1A] */
+        const uint8_t *c = W.c->mem + ((x86_sel_base(W.c, s->seg[1].sel) + 0x35E2) & X86_MEM_MASK);
+        ok = !memcmp(c, sig, sizeof sig);
+        if (!ok) fprintf(stderr, "[enh] BEASTS02.DLL is not the expected version: input snapping off\n");
+    }
+    return ok > 0;
+}
+static uint16_t rdw(uint32_t lin) { const uint8_t *m = W.c->mem; return (uint16_t)(m[lin & X86_MEM_MASK] | m[(lin + 1) & X86_MEM_MASK] << 8); }
+static void snap_sprites(void) {
+    if (!enh.enabled || !enh.snap_input || !sprite_ok()) return;
+    NEMod *s = sprite_mod();
+    uint32_t base = x86_sel_base(W.c, s->hinst);
+    uint16_t ctx = rdw(base + SPRITE_CTX);
+    if (!ctx) return;
+    uint16_t first = rdw(base + ctx + 4), end = rdw(base + ctx + 2);
+    if (end < first || end - first > 2 * 256) return;
+    uint32_t now = host_game_time_ms();
+    int pulled = 0;
+    for (uint16_t p = first; p < end; p += 2) {
+        uint16_t sp = rdw(base + p);
+        if (!sp) continue;
+        uint8_t *o = W.c->mem + ((base + sp) & X86_MEM_MASK);
+        if (!rdw(base + sp + 0x34) || !o[0x5B] || o[0x5C]) continue;
+        uint32_t due;
+        memcpy(&due, o + 0x18, 4);
+        int32_t left = (int32_t)(due - now);
+        if (left > 8 && left <= 200) { memcpy(o + 0x18, &now, 4); pulled++; }
+    }
+    if (hook_log && pulled) fprintf(stderr, "[enh] %u snap: %d sprites\n", host_time_ms(), pulled);
+}
+/* the fight action (bits) the game has assigned to a key, for either player; 0 if none */
+static int key_action(int vk) {
+    for (int p = 0; p < 2; p++)
+        for (int a = 0x01; a <= 0x80; a <<= 1)
+            if (game_key(p, a) == vk) return a;
+    return 0;
+}
+
 /* ---------------------------------------------------------------- loaded-code adjustments */
 void enh_module_loaded(NEMod *m) {
     if (!enh.enabled || strcmp(m->name, "BATTLE") || m->nseg < 1) return;
@@ -93,8 +146,19 @@ static const struct { int vk, player, action; } modern[] = {
 };
 static int modern_down[256];                     /* host key -> game key it pressed (for the release) */
 
+static uint8_t key_held[256];
+static void enh_key_route(int vk, int down, int scancode);
 void enh_key(int vk, int down, int scancode) {
     vk &= 255;
+    int fresh = down && !key_held[vk];
+    key_held[vk] = (uint8_t)(down != 0);
+    int gvk = vk;                                   /* the game key this press becomes */
+    for (size_t i = 0; i < sizeof modern / sizeof *modern; i++)
+        if (modern[i].vk == vk && enh.enabled && enh.modern_keys) gvk = game_key(modern[i].player, modern[i].action);
+    enh_key_route(vk, down, scancode);
+    if (fresh && enh_fight_active() && (key_action(gvk) & 0xF0)) snap_sprites();   /* after the key is queued */
+}
+static void enh_key_route(int vk, int down, int scancode) {
     if (!down && modern_down[vk]) {              /* release what the press sent, fight or not */
         int gvk = modern_down[vk]; modern_down[vk] = 0;
         user_input_key(gvk, 0, 0);
@@ -117,7 +181,7 @@ static uint8_t pad_held[2][256];                  /* game keys held by each pad 
 static void pad_set(int p, int action, int on) {
     int gvk = game_key(p, action);
     if (!gvk) return;
-    if (on && !pad_held[p][gvk]) { pad_held[p][gvk] = 1; user_input_key(gvk, 1, 0); }
+    if (on && !pad_held[p][gvk]) { pad_held[p][gvk] = 1; user_input_key(gvk, 1, 0); if (action & 0xF0) snap_sprites(); }
     else if (!on && pad_held[p][gvk]) { pad_held[p][gvk] = 0; user_input_key(gvk, 0, 0); }
 }
 /* pad p (0/1): directions and buttons as a bit set of actions; called on every pad change */
@@ -134,6 +198,12 @@ void enh_pad(int p, unsigned actions) {
 /* ---------------------------------------------------------------- every sync point */
 void enh_tick(void) {
     static int was;
+    {   /* BEAST_APITRACE_FROM=ms [BEAST_APITRACE_TO=ms]: API trace for a window of host time */
+        static long from = -2, to;
+        if (from == -2) { const char *s = getenv("BEAST_APITRACE_FROM"), *e = getenv("BEAST_APITRACE_TO");
+                          from = s ? atol(s) : -1; to = e ? atol(e) : 0x7FFFFFFF; }
+        if (from >= 0) { long now = (long)host_time_ms(); W.trace_api = now >= from && now < to; }
+    }
     int f = enh_fight_active();
     if (f != was) {
         if (hook_log) fprintf(stderr, "[enh] %u fight %s\n", host_time_ms(), f ? "starts" : "ends");
@@ -167,4 +237,5 @@ void enh_init(void) {
     if (getenv("BEAST_ENHANCED")) enh.enabled = atoi(getenv("BEAST_ENHANCED")) != 0;
     if (getenv("BEAST_FIGHT_SPEED")) enh.fight_speed = atof(getenv("BEAST_FIGHT_SPEED"));
     if (getenv("BEAST_DIRECTION_DELAY")) enh.direction_delay_ms = atoi(getenv("BEAST_DIRECTION_DELAY"));
+    if (getenv("BEAST_SNAP_INPUT")) enh.snap_input = atoi(getenv("BEAST_SNAP_INPUT")) != 0;
 }
