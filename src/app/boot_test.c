@@ -168,6 +168,79 @@ static void pump(void) {
     }
 }
 
+/* BEAST_EXTRACT=<out dir> BEAST_EXTRACT_FILES="A.BIN B.BIN": dump every resource of the game's
+ * resource libraries, loaded through the game's own Resource library (RESOPENFILE,
+ * RESLOADRESOURCE, which also expands bitmaps), as <out>/<FILE>/<index>_t<type>.bin, plus the
+ * library palette (RESLOADPALETTE) as <out>/<FILE>/palette.bin. The output is game data: it stays
+ * on the player's machine. */
+static uint16_t ex_stack;
+static uint32_t ex_call(NEMod *m, const char *name, const uint16_t *args, int n) {
+    uint32_t fp = ne_proc_by_name(m, name);
+    if (!fp) { fprintf(stderr, "extract: %s.%s not found\n", m->name, name); exit(1); }
+    x86_load_seg(cpu, X86_SS, ex_stack);
+    cpu->r[X86_SP].w = 0x7FF0;
+    return win16_callback(fp, args, n);
+}
+static void ex_write(const char *path, uint32_t lin, uint32_t n) {
+    FILE *f = u8fopen(path, "wb");
+    if (!f) { fprintf(stderr, "extract: can't write %s\n", path); return; }
+    fwrite(cpu->mem + (lin & X86_MEM_MASK), 1, n, f);
+    fclose(f);
+}
+static int extract_resources(const char *out, const char *files) {
+    NEMod *r = win16_find_module("BEASTR02"), *u = win16_find_module("BEASTU02");
+    if (!r || !u || !files) { fprintf(stderr, "extract: need BEASTR02/BEASTU02 and BEAST_EXTRACT_FILES\n"); return 1; }
+    ex_stack = global_alloc(0, 0x8000);
+    uint16_t scratch = global_alloc(0, 0x1000);          /* name string, size out, palette */
+    uint32_t sb = global_base(scratch);
+    u8mkdir(out);
+    char name[64];
+    for (const char *p = files; sscanf(p, " %63s", name) == 1; ) {
+        p = strstr(p, name) + strlen(name);
+        char dos[100]; snprintf(dos, sizeof dos, "C:\\BEAST\\%s", name);
+        memcpy(cpu->mem + sb, dos, strlen(dos) + 1);
+        uint16_t a_open[] = { scratch, 0, 0 };                     /* name far ptr, mmio flags (read) */
+        uint16_t h = (uint16_t)ex_call(r, "RESOPENFILE", a_open, 3);
+        if (!h) { fprintf(stderr, "extract: can't open %s\n", name); continue; }
+        uint16_t a_cnt[] = { h, 0, 0 };
+        unsigned count = ex_call(r, "RESCOUNTRESOURCES", a_cnt, 3) & 0xFFFF;
+        char dir[400]; snprintf(dir, sizeof dir, "%s/%s", out, name); u8mkdir(dir);
+        char path[500];
+        uint16_t a_pal[] = { h, scratch, 0x100 };
+        memset(cpu->mem + sb + 0x100, 0, 0x800);
+        uint32_t pr = ex_call(r, "RESLOADPALETTE", a_pal, 3);
+        snprintf(path, sizeof path, "%s/palette.bin", dir); ex_write(path, sb + 0x100, 0x800);
+        printf("%s: %u resources, palette call %08X\n", name, count, pr);
+        unsigned saved = 0;
+        for (unsigned i = 0; i < count; i++) {
+            uint16_t a_t[] = { h, (uint16_t)i };
+            unsigned type = ex_call(r, "RESGETTYPE", a_t, 2) & 0xFFFF;
+            uint32_t size = ex_call(r, "RESGETSIZE", a_t, 2);
+            if (type >= 8 && type <= 16) {                 /* streamed (sound): left in the file */
+                printf("  %4u type %2u size %8u (streamed)\n", i, type, size);
+                continue;
+            }
+            uint16_t a_ld[] = { h, (uint16_t)i, scratch, 0x10 };
+            uint32_t fp = ex_call(r, "RESLOADRESOURCE", a_ld, 4);
+            if (!fp) { printf("  %4u type %2u size %8u: load failed\n", i, type, size); continue; }
+            uint16_t sel = (uint16_t)(fp >> 16), off = (uint16_t)fp;
+            uint16_t hb = global_handle(sel);
+            uint32_t base = x86_sel_base(cpu, sel) + off;
+            uint32_t n = hb ? global_size(hb) - (base - global_base(hb)) : size;
+            snprintf(path, sizeof path, "%s/%04u_t%02u.bin", dir, i, type);
+            ex_write(path, base, n);
+            printf("  %4u type %2u size %8u -> %u bytes\n", i, type, size, n);
+            uint16_t a_free[] = { sel, off };
+            ex_call(u, "WINFREE", a_free, 2);
+            saved++;
+        }
+        uint16_t a_close[] = { h };
+        ex_call(r, "RESCLOSEFILE", a_close, 1);
+        printf("%s: %u saved\n", name, saved);
+    }
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc >= 3 && !strcmp(argv[1], "--iso-list")) {
         Iso iso;
@@ -229,6 +302,7 @@ int main(int argc, char **argv) {
     }
     if (ne_init_dlls()) return 1;
     printf("DLLs initialised\n");
+    if (getenv("BEAST_EXTRACT")) return extract_resources(getenv("BEAST_EXTRACT"), getenv("BEAST_EXTRACT_FILES"));
     /* same command line as the original installer's program icon */
     ne_start_exe(exe, W16_GAME_CMDLINE);
     x86_run(c);
