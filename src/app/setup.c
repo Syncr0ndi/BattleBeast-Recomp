@@ -160,6 +160,22 @@ static int first_run_setup(const char *assets, const char *reason) {
     return launcher_window(assets, reason);
 }
 
+/* 1 if the game files are the "1.0 OEM" release the HD texture pack was made for: a hash of the
+ * program files (the hash only, no game data) */
+int game_is_oem(const char *game_dir) {
+    static const char *files[] = { "BEAST.EXE", "BATTLE.DLL", "BEASTS02.DLL", "BEASTR02.DLL", "BEASTU02.DLL", "BEASTA02.DLL" };
+    uint64_t h = 0xCBF29CE484222325ull;
+    for (size_t i = 0; i < sizeof files / sizeof *files; i++) {
+        char path[1200]; snprintf(path, sizeof path, "%s/%s", game_dir, files[i]);
+        FILE *f = u8fopen(path, "rb");
+        if (!f) return 0;
+        unsigned char buf[65536]; size_t n;
+        while ((n = fread(buf, 1, sizeof buf, f)) > 0) for (size_t k = 0; k < n; k++) { h ^= buf[k]; h *= 0x100000001B3ull; }
+        fclose(f);
+    }
+    return h == 0x435F5970DB35717Aull;
+}
+
 int launcher_prepare(const char *base, int argc, char **argv, char *game_dir, size_t len) {
     snprintf(game_dir, len, "%sassets/battlebeast", base);
     for (int i = 1; i + 1 < argc; i++)

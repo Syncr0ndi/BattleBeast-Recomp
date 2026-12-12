@@ -482,6 +482,38 @@ int hd_build_pack(const char *dir, void (*progress)(int done, int total)) {
     free(pb_files); free(pb_tabs); free(pb_end); free(pb_list); free(pb_libs);
     return ok;
 }
+/* 1 if <dir> holds a complete HD texture pack: for every library in palettes/, its palette and a
+ * pack file whose header is valid and whose data is all there. Otherwise 0 and why. */
+int hd_pack_check(const char *dir, char *why, size_t len) {
+    char path[900];
+    snprintf(path, sizeof path, "%s/palettes/*", dir);
+    WIN32_FIND_DATAA fd; HANDLE fh = FindFirstFileA(path, &fd);
+    if (fh == INVALID_HANDLE_VALUE) { snprintf(why, len, "the HD texture pack isn't installed"); return 0; }
+    int libs = 0, ok = 1;
+    do {
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == '.') continue;
+        libs++;
+        snprintf(path, sizeof path, "%s/palettes/%s/palette.bin", dir, fd.cFileName);
+        if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES) { snprintf(why, len, "the HD texture pack is incomplete (%s palette)", fd.cFileName); ok = 0; break; }
+        snprintf(path, sizeof path, "%s/pack/%s.pack", dir, fd.cFileName);
+        HANDLE f = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+        if (f == INVALID_HANDLE_VALUE) { snprintf(why, len, "the HD texture pack is incomplete (%s)", fd.cFileName); ok = 0; break; }
+        uint32_t hdr[3]; DWORD got; LARGE_INTEGER size; uint64_t end = 0;
+        int good = ReadFile(f, hdr, sizeof hdr, &got, NULL) && got == sizeof hdr && !memcmp(hdr, "BBHD", 4) && hdr[1] == 1 && GetFileSizeEx(f, &size);
+        if (good) {
+            PackEnt *t = malloc(sizeof(PackEnt) * (hdr[2] ? hdr[2] : 1));
+            good = t && ReadFile(f, t, (DWORD)(sizeof(PackEnt) * hdr[2]), &got, NULL) && got == sizeof(PackEnt) * hdr[2];
+            for (uint32_t i = 0; good && i < hdr[2]; i++) if (t[i].size && t[i].off + t[i].packed > end) end = t[i].off + t[i].packed;
+            good = good && end <= (uint64_t)size.QuadPart;
+            free(t);
+        }
+        CloseHandle(f);
+        if (!good) { snprintf(why, len, "the HD texture pack is damaged (%s)", fd.cFileName); ok = 0; break; }
+    } while (FindNextFileA(fh, &fd));
+    FindClose(fh);
+    if (ok && !libs) { snprintf(why, len, "the HD texture pack isn't installed"); ok = 0; }
+    return ok;
+}
 /* 1 if hd/pack/ is missing or older than the newest picture in hd/upscaled/ */
 int hd_pack_needed(const char *dir) {
     char path[900];

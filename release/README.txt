@@ -13,6 +13,15 @@ First start
   The game copies the files it needs to the "assets" folder next to the exe.
   Your image is only read, never changed.
 
+Every start: Original or Enhanced
+  Original  the 1995 game, untouched.
+  Enhanced  modern controls (P1 W A S D + G H, P2 arrows + K L, P pauses a fight), gamepads,
+            faster fights, snappier input and HD art.
+  The HD art needs the HD texture pack (a separate download, not included): unzip it so that
+  its "hd" folder sits next to battlebeast.exe. It is made for the 1.0 OEM disc; with that disc
+  Enhanced is greyed out until the pack is there. Other releases play Enhanced with the
+  original art.
+
 Controls (from the original game's readme; the fight keys for both players are in the game's
 own key set-up screen and help file)
   Esc                   back one level (during the opening it quits, as in the original)
@@ -27,7 +36,8 @@ own key set-up screen and help file)
 
 Not supported: remote play (modem, serial cable, network).
 
-Settings: battlebeast.ini next to the exe (window size, fullscreen, smooth scaling, volume).
+Settings: battlebeast.ini next to the exe (window size, fullscreen, smooth scaling, volume, and
+the Enhanced options: fight speed, direction delay, modern keys, gamepad, HD folder and window).
 If the game crashes it writes battlebeast_crash.log next to the exe - please send that file.
 
 TinyCC (libtcc.dll) is licensed under the LGPL 2.1: see TinyCC-NOTICE.txt.

@@ -12,3 +12,4 @@ int setup_check(const char *dest, char *err, size_t errlen);
 /* Release flow with dialogs (welcome, file picker, errors). `base` ends with a slash.
  * Fills `game_dir`; returns 1 when the game can start, 0 if the player quit. */
 int launcher_prepare(const char *base, int argc, char **argv, char *game_dir, size_t len);
+int game_is_oem(const char *game_dir);

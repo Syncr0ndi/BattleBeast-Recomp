@@ -80,6 +80,7 @@ int hd_frame_dirty(int *x0, int *y0, int *x1, int *y1);
 void user_invalidate_all(void);
 int hd_build_pack(const char *dir, void (*progress)(int done, int total));   /* hd/pack from hd/upscaled */
 int hd_pack_needed(const char *dir);
+int hd_pack_check(const char *dir, char *why, size_t len);
 int hd_last_fallback(void);   /* area changed by the last hd_frame (1x) */
 void hd_stats(void);
 void enh_init(void);

@@ -77,8 +77,7 @@ int config_save(const Config *c, const char *path) {
             "; game sound volume in percent (0-200): music, voices and effects\n"
             "volume = %d\n"
             "[enhanced]\n"
-            "; 1 = switch on the changes below (0 = the original game, unchanged)\n"
-            "enhanced = %d\n"
+            "; Original or Enhanced is chosen when the game starts; these settings apply to Enhanced\n"
             "; speed of fights in percent (100-200); menus and cartoons keep their speed\n"
             "fight_speed = %d\n"
             "; ms the game waits after you let go of one of two direction keys (original 200)\n"
@@ -92,17 +91,16 @@ int config_save(const Config *c, const char *path) {
             "; 1 = in fights the game reacts to a key at once instead of on its next animation step\n"
             "snap_input = %d\n"
             "[hd]\n"
-            "; 1 = draw the game with 4x upscaled art (made from your own copy; see the README)\n"
-            "hd = %d\n"
-            "; the folder holding upscaled\\ and original\\ (relative to this file, or a full path)\n"
+            "; Enhanced draws the game with the HD texture pack (1.0 OEM disc only)\n"
+            "; the folder holding the pack (pack\\ and palettes\\; relative to this file, or a full path)\n"
             "hd_folder = %s\n"
             "; window height in HD mode (4:3): 720 = 960x720; fullscreen always fills the screen\n"
             "hd_window = %d\n"
             "; memory for decoded art, in MB\n"
             "hd_cache_mb = %d\n",
             c->window_scale, c->fullscreen, c->smooth, c->volume,
-            c->enhanced, c->fight_speed, c->direction_delay, c->modern_keys, c->gamepad, c->snap_input,
-            c->hd, c->hd_folder, c->hd_window, c->hd_cache_mb);
+            c->fight_speed, c->direction_delay, c->modern_keys, c->gamepad, c->snap_input,
+            c->hd_folder, c->hd_window, c->hd_cache_mb);
     fclose(f);
     return 1;
 }

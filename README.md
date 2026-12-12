@@ -43,6 +43,9 @@
   frames and instruction counts, second by second.
 - 🪟 **The Windows 3.1 it expects** &mdash; window, 256-colour palette tricks, DIB graphics, TrueType
   text, timers, sound output and files are re-implemented in C on top of SDL2.
+- 🚀 **Enhanced edition** &mdash; pick *Original* or *Enhanced* at every start. Enhanced brings modern
+  controls (WASD / arrows), gamepads, faster fights, snappier input and, with the HD texture pack,
+  4× upscaled art at up to 1440 × 1080.
 - 🖥️ **Comfortable on a modern PC** &mdash; the 640 × 480 game scales to fit your screen with sharp
   pixels, Alt+Enter for fullscreen, the game's own cursors, and two players on one keyboard as in
   the original.
@@ -55,8 +58,11 @@
 4. The game checks the image, copies its files to an `assets` folder next to `battlebeast.exe`,
    and you're ready to play. Your image is only read &mdash; never changed, moved or deleted.
 
-From then on the game starts straight away. The first start plays the full opening story (about
-3½ minutes); **Esc during the opening quits**, as in the original &mdash; let it run.
+5. Every start asks **how you want to play**: *Original* (the 1995 game, untouched) or
+   *Enhanced* (see [Enhanced edition](#-enhanced-edition)).
+
+The first start plays the full opening story (about 3½ minutes); **Esc during the opening quits**,
+as in the original &mdash; let it run.
 
 <p align="center">
   <img src="docs/images/setup-window.png" alt="The first-start setup window" width="480"><br>
@@ -93,6 +99,33 @@ low kick `2` + `C`/`B`, uppercut `1` + `F`, roundhouse `2` + `F`, leg sweep `2` 
 
 The mouse works in the menus, as in the original.
 
+## 🚀 Enhanced edition
+
+Choose **Enhanced** when the game starts:
+
+- **Modern controls** in fights and in the sewer race (the original keys are unused then):
+
+  | | Player 1 | Player 2 |
+  |---|---|---|
+  | Move | `W` `A` `S` `D` | `↑` `←` `↓` `→` |
+  | Button 1 / Button 2 | `G` / `H` | `K` / `L` |
+  | Pause (fights) | `P` | `P` |
+
+  Moves are still a button plus a direction, as in the original.
+- **Gamepads**: pad 1 plays player 1, pad 2 player 2 (D-pad or left stick; A, B = buttons,
+  X = both, Y = block).
+- **Faster fights and snappier input**: fights run 30 % faster, walking and turning react within a
+  frame, and the game no longer waits 200 ms after you let go of a direction.
+- **HD art**: every picture of the game upscaled 4×, shown at up to 1440 × 1080 (window 960 × 720,
+  `Alt` + `Enter` for fullscreen).
+
+> [!IMPORTANT]
+> The HD art comes from the **HD texture pack**, which is *not* part of this repository or its
+> releases. Unzip it so that its `hd` folder (with `pack` and `palettes` inside) sits next to
+> `battlebeast.exe`. The pack is made for the **1.0 OEM** disc (volume label `BEASTOEM`): with that
+> disc, *Enhanced* needs the pack and is greyed out without it. Other releases of the game can play
+> *Enhanced* with the original art.
+
 ## ⚙️ Settings
 
 `battlebeast.ini` is created next to `battlebeast.exe` on the first start. Edit it with Notepad while the game is closed:
@@ -103,6 +136,11 @@ The mouse works in the menus, as in the original.
 | `fullscreen` | `0` / `1` |
 | `smooth` | `0` = sharp pixels, `1` = smooth scaling |
 | `volume` | `0` – `200` (percent) |
+| `fight_speed` | Enhanced: fight speed in percent, `100` – `200` (default `130`) |
+| `direction_delay` | Enhanced: ms the game waits after you release one of two directions (original `200`, default `60`) |
+| `modern_keys`, `gamepad`, `snap_input` | Enhanced: `1` = on, `0` = off |
+| `hd_folder` | where the HD texture pack is (default `hd`, next to the exe) |
+| `hd_window` | window height with HD art (4:3; `720` = 960 × 720) |
 
 ## 🛠️ How it works
 
@@ -147,8 +185,12 @@ re-implemented. A reference interpreter is kept only as a safety net for code th
 missed, and for testing; in normal play it runs nothing.
 
 **The controls feel stiff.**
-That's the 1995 original. An optional *enhanced* mode with modern controls, gamepad support and
-smoother motion is planned &mdash; see the [roadmap](docs/ROADMAP.md).
+That's the 1995 original. Choose **Enhanced** at the start for modern controls, gamepads, faster
+fights and snappier input.
+
+**Why is Enhanced greyed out?**
+Your disc is the 1.0 OEM release and the HD texture pack isn't next to the game (or is incomplete):
+the note under the buttons says which. Put the pack's `hd` folder next to `battlebeast.exe`.
 
 **Can I share my `assets` folder?**
 No &mdash; it contains the game's files. Share only the release zip.

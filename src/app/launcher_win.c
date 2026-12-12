@@ -15,13 +15,15 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { ST_WELCOME, ST_REPAIR, ST_COPYING, ST_DONE, ST_ERROR, ST_COUNT };
+enum { ST_WELCOME, ST_REPAIR, ST_COPYING, ST_DONE, ST_ERROR, ST_CHOOSE, ST_COUNT };
 enum { BTN_NONE = -1, BTN_PRIMARY = 0, BTN_SECONDARY = 1 };
 
 static struct {
     HWND hwnd;
     int state, dpi, hover, pressed, result, running;
     char assets[1100], reason[600], iso[1100], err[1200], copying[80];
+    int enh_ok;                     /* ST_CHOOSE: Enhanced can be picked */
+    char enh_desc[300], note[300];
     double progress;
     RECT btn[2]; int nbtn;
     HFONT f_title, f_body, f_small, f_button;
@@ -191,6 +193,14 @@ static void button(HDC dc, int i, const char *label, int x0, int y0, int x1, int
     }
 }
 
+static void button_off(HDC dc, int i, const char *label, int x0, int y0, int x1, int y1) {
+    RECT r = { S(x0), S(y0), S(x1), S(y1) };
+    L.btn[i] = (RECT){ 0, 0, 0, 0 };              /* can't be clicked */
+    if (i + 1 > L.nbtn) L.nbtn = i + 1;
+    round_rect(dc, r, S(12), rgb(0x241C2E), rgb(0x4A3D5C));
+    text_in(dc, L.f_button, rgb(0x6E6380), label, x0, y0, x1, y1, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+}
+
 static void paint(HDC dc) {
     make_fonts();
     L.nbtn = 0;
@@ -254,6 +264,17 @@ static void paint(HDC dc) {
                                     "changed: you can keep it or delete it.\n\nTime to stomp some toads!");
         text_in(dc, L.f_body, rgb(0xE4DCEE), body, tx0, 206, tx1, TB, DT_LEFT | DT_WORDBREAK);
         button(dc, BTN_PRIMARY, "Play", CW - 60 - 160, BY0, CW - 60, BY1, 1);
+        break;
+    case ST_CHOOSE:
+        text_in(dc, L.f_title, rgb(0xFFFFFF), "How do you want to play?", tx0, 166, tx1, 200, DT_LEFT | DT_SINGLELINE);
+        text_in(dc, L.f_button, rgb(0xFFFFFF), "Original", tx0, 208, tx1, 228, DT_LEFT | DT_SINGLELINE);
+        text_in(dc, L.f_body, rgb(0xE4DCEE), "Battle Beast exactly as it was in 1995.", tx0, 228, tx1, 250, DT_LEFT | DT_SINGLELINE);
+        text_in(dc, L.f_button, rgb(L.enh_ok ? 0xFFFFFF : 0x8C809C), "Enhanced", tx0, 260, tx1, 280, DT_LEFT | DT_SINGLELINE);
+        text_in(dc, L.f_body, rgb(L.enh_ok ? 0xE4DCEE : 0x8C809C), L.enh_desc, tx0, 280, tx1, L.note[0] ? 302 : BY0 - 4, DT_LEFT | DT_WORDBREAK);
+        if (L.note[0]) text_in(dc, L.f_small, rgb(0xFFD27A), L.note, tx0, 308, tx1, BY0 - 4, DT_LEFT | DT_WORDBREAK);
+        button(dc, BTN_SECONDARY, "Original", CW - 60 - 170 - 12 - 170, BY0, CW - 60 - 170 - 12, BY1, 0);
+        if (L.enh_ok) button(dc, BTN_PRIMARY, "Enhanced", CW - 60 - 170, BY0, CW - 60, BY1, 1);
+        else button_off(dc, BTN_PRIMARY, "Enhanced", CW - 60 - 170, BY0, CW - 60, BY1);
         break;
     case ST_ERROR:
         text_in(dc, L.f_title, rgb(0xFFD27A), "That file can't be used", tx0, 166, tx1, 200, DT_LEFT | DT_SINGLELINE);
@@ -324,6 +345,10 @@ static void activate(int b) {
     case ST_DONE:
         if (b == BTN_PRIMARY) { L.result = 1; L.running = 0; }
         break;
+    case ST_CHOOSE:
+        if (b == BTN_PRIMARY && L.enh_ok) { L.result = 2; L.running = 0; }
+        else if (b == BTN_SECONDARY) { L.result = 1; L.running = 0; }
+        break;
     }
 }
 
@@ -369,7 +394,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_KEYDOWN:
-        if (wp == VK_RETURN) activate(BTN_PRIMARY);
+        if (wp == VK_RETURN) activate(L.state == ST_CHOOSE && !L.enh_ok ? BTN_SECONDARY : BTN_PRIMARY);
         else if (wp == VK_ESCAPE && L.state != ST_COPYING) { L.result = 0; L.running = 0; }
         return 0;
     case WM_DPICHANGED: {
@@ -380,7 +405,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_CLOSE:
-        if (L.state != ST_COPYING) { L.result = L.state == ST_DONE; L.running = 0; }
+        if (L.state != ST_COPYING) { L.result = L.state == ST_DONE; if (L.state == ST_CHOOSE) L.result = 0; L.running = 0; }
         return 0;
     }
     return DefWindowProcW(h, msg, wp, lp);
@@ -399,7 +424,7 @@ static void shots(const char *dir) {
     HBITMAP bm = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
     HDC mem = CreateCompatibleDC(screen);
     SelectObject(mem, bm);
-    static const char *names[ST_COUNT] = { "welcome", "repair", "copying", "done", "error" };
+    static const char *names[ST_COUNT] = { "welcome", "repair", "copying", "done", "error", "choose" };
     snprintf(L.iso, sizeof L.iso, "C:/Games/BEASTOEM.iso");
     snprintf(L.reason, sizeof L.reason, "the file BATTLE.BIN is missing");
     snprintf(L.err, sizeof L.err, "The image has no BEAST folder, so it is not the Battle Beast disc.");
@@ -412,18 +437,43 @@ static void shots(const char *dir) {
         for (int i = 0; i < w * hgt; i++) px[i] |= 0xFF000000u;
         char path[1200]; snprintf(path, sizeof path, "%s/launcher_%s.png", dir, names[s]);
         png_write_argb(path, px, w, hgt, 1);
+        if (s == ST_CHOOSE && L.enh_ok) {           /* and the locked variant */
+            L.enh_ok = 0;
+            snprintf(L.note, sizeof L.note, "Enhanced needs the HD texture pack: put its hd folder next to the game.");
+            paint(mem); GdiFlush();
+            for (int i = 0; i < w * hgt; i++) px[i] |= 0xFF000000u;
+            snprintf(path, sizeof path, "%s/launcher_choose_locked.png", dir);
+            png_write_argb(path, px, w, hgt, 1);
+        }
     }
     DeleteDC(mem); DeleteObject(bm); ReleaseDC(NULL, screen);
 }
 
+static int run_window(const wchar_t *title);
 int launcher_window(const char *assets, const char *reason) {
     memset(&L, 0, sizeof L);
     snprintf(L.assets, sizeof L.assets, "%s", assets);
     if (reason) snprintf(L.reason, sizeof L.reason, "%s", reason);
     L.state = reason ? ST_REPAIR : ST_WELCOME;
     L.hover = L.pressed = BTN_NONE;
+    L.enh_ok = 1;
+    snprintf(L.enh_desc, sizeof L.enh_desc, "Modern controls, faster fights, snappier input and HD art.");
     if (getenv("BEAST_LAUNCHER_SHOTS")) { shots(getenv("BEAST_LAUNCHER_SHOTS")); return 0; }
+    return run_window(L"Battle Beast Setup");
+}
 
+int launcher_choose(int enhanced_ok, const char *enhanced_desc, const char *note) {
+    memset(&L, 0, sizeof L);
+    L.state = ST_CHOOSE;
+    L.hover = L.pressed = BTN_NONE;
+    L.enh_ok = enhanced_ok;
+    snprintf(L.enh_desc, sizeof L.enh_desc, "%s", enhanced_desc);
+    snprintf(L.note, sizeof L.note, "%s", note ? note : "");
+    if (getenv("BEAST_LAUNCHER_SHOTS")) { shots(getenv("BEAST_LAUNCHER_SHOTS")); return 0; }
+    return run_window(L"Battle Beast");
+}
+
+static int run_window(const wchar_t *title) {
     HINSTANCE inst = GetModuleHandleW(NULL);
     WNDCLASSW wc; memset(&wc, 0, sizeof wc);
     wc.lpfnWndProc = wndproc; wc.hInstance = inst; wc.lpszClassName = L"BattleBeastSetup";
@@ -445,7 +495,7 @@ int launcher_window(const char *assets, const char *reason) {
     MONITORINFO mi = { sizeof mi }; GetMonitorInfoW(mon, &mi);
     int ww = r.right - r.left, wh = r.bottom - r.top;
     int x = mi.rcWork.left + (mi.rcWork.right - mi.rcWork.left - ww) / 2, y = mi.rcWork.top + (mi.rcWork.bottom - mi.rcWork.top - wh) / 2;
-    L.hwnd = CreateWindowExW(0, wc.lpszClassName, L"Battle Beast Setup", style, x, y, ww, wh, NULL, NULL, inst, NULL);
+    L.hwnd = CreateWindowExW(0, wc.lpszClassName, title, style, x, y, ww, wh, NULL, NULL, inst, NULL);
     if (!L.hwnd) return 0;
     BOOL dark = TRUE;
     DwmSetWindowAttribute(L.hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof dark);

@@ -15,6 +15,7 @@
 #include "config.h"
 #include "gdi.h"
 #include "setup.h"
+#include "launcher_win.h"
 #include "u8file.h"
 #include "win16.h"
 #include "x86.h"
@@ -475,23 +476,34 @@ int main(int argc, char **argv) {
     for (int i = 1; i + 1 < argc; i++) if (!strcmp(argv[i], "--game")) snprintf(game_dir, sizeof game_dir, "%s", argv[i + 1]);
     if (!game_dir[0] && !launcher_prepare(base, argc, argv, game_dir, sizeof game_dir)) return 1;
 
-    /* HD mode: the upscaled art (set before the window, which then gets the HD size) */
-    if (cfg.hd) {
-        hd.enabled = 1;
-        if (cfg.hd_folder[0] && (cfg.hd_folder[1] == ':' || cfg.hd_folder[0] == '\\' || cfg.hd_folder[0] == '/'))
-            snprintf(hd.dir, sizeof hd.dir, "%s", cfg.hd_folder);
-        else snprintf(hd.dir, sizeof hd.dir, "%s%s", base, cfg.hd_folder);
-        hd.cache_mb = cfg.hd_cache_mb;
-        /* the pack is what the game uses; upscaled\ (the PNGs) is only needed to build it */
-        char probe[700], probe2[700];
-        snprintf(probe, sizeof probe, "%s/pack", hd.dir); snprintf(probe2, sizeof probe2, "%s/upscaled", hd.dir);
-        DWORD at = GetFileAttributesA(probe), at2 = GetFileAttributesA(probe2);
-        if ((at == INVALID_FILE_ATTRIBUTES || !(at & FILE_ATTRIBUTE_DIRECTORY)) &&
-            (at2 == INVALID_FILE_ATTRIBUTES || !(at2 & FILE_ATTRIBUTE_DIRECTORY))) {
-            fprintf(stderr, "HD art not found in %s: playing without it\n", hd.dir);
-            hd.enabled = 0;
-        }
+    /* Original or Enhanced, asked at every start (--original / --enhanced skip the question).
+     * Enhanced = modern controls, faster fights, snappier input and, on the 1.0 OEM disc the HD
+     * texture pack was made from, the HD art; there it needs the pack. Other releases get
+     * Enhanced without HD art. */
+    if (cfg.hd_folder[0] && (cfg.hd_folder[1] == ':' || cfg.hd_folder[0] == '\\' || cfg.hd_folder[0] == '/'))
+        snprintf(hd.dir, sizeof hd.dir, "%s", cfg.hd_folder);
+    else snprintf(hd.dir, sizeof hd.dir, "%s%s", base, cfg.hd_folder);
+    hd.cache_mb = cfg.hd_cache_mb;
+    int oem = game_is_oem(game_dir), mode = 0;
+    char why[300] = "";
+    int pack_ok = oem && hd_pack_check(hd.dir, why, sizeof why);
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--original")) mode = 1;
+        if (!strcmp(argv[i], "--enhanced")) mode = 2;
     }
+    int enh_ok = !oem || pack_ok;
+    if (!mode) {
+        char note[400] = "";
+        if (!enh_ok && strstr(why, "isn't installed")) snprintf(note, sizeof note, "Enhanced needs the HD texture pack: put its hd folder next to the game.");
+        else if (!enh_ok) snprintf(note, sizeof note, "Enhanced needs the HD texture pack, but %s. Put a complete hd folder next to the game.", why);
+        mode = launcher_choose(enh_ok, oem ? "Modern controls, faster fights, snappier input and HD art."
+                                           : "Modern controls, faster fights and snappier input. (The HD art is made for the 1.0 OEM disc, so this copy plays with the original art.)",
+                               note);
+        if (!mode) return 0;
+    }
+    if (mode == 2 && !enh_ok) { fprintf(stderr, "Enhanced isn't available (%s): starting the original\n", why); mode = 1; }
+    cfg.enhanced = mode == 2;
+    hd.enabled = mode == 2 && oem && pack_ok;
     /* window: an integer multiple of 640x480 that fits the desktop (or the configured one) */
     int scale = cfg.window_scale;
     SDL_Rect usable;
