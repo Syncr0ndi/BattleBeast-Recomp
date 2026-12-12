@@ -1,0 +1,5 @@
+# extra code roots the static mapper can't find: <module> <segment> <offset hex>
+BEASTU02 2 0668
+BEASTU02 2 066f
+BEASTU02 2 0d66
+BEASTU02 2 0e2f
