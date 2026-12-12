@@ -186,6 +186,10 @@ static void invalidate(Wnd16 *w, const Rect16 *r, int erase) {
     if (erase) w->upd_erase = 1;
 }
 
+/* host: have every visible window repainted (the HD renderer, when late art arrives) */
+void user_invalidate_all(void) {
+    for (int i = 0; i < MAXWND; i++) if (wnds[i].used && wnds[i].visible) invalidate(&wnds[i], NULL, 0);
+}
 static void InvalidateRect(ApiCall *a) {
     Wnd16 *w = wnd(arg_w(a)); uint8_t *r = arg_p(a); uint16_t erase = arg_w(a);
     if (w) invalidate(w, (Rect16 *)r, erase);

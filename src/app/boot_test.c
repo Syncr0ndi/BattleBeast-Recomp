@@ -270,6 +270,8 @@ static int extract_resources(const char *out, const char *files) {
     return 0;
 }
 
+static void pack_progress(int done, int total) { printf("\r%d / %d", done, total); fflush(stdout); }
+
 int main(int argc, char **argv) {
     if (argc >= 3 && !strcmp(argv[1], "--iso-list")) {
         Iso iso;
@@ -278,6 +280,12 @@ int main(int argc, char **argv) {
         int rc = iso_list(&iso, argc > 3 ? argv[3] : "", list_cb, NULL);
         iso_close(&iso);
         return rc ? 1 : 0;
+    }
+    if (argc >= 3 && !strcmp(argv[1], "--hd-pack")) {        /* build <hd>/pack from <hd>/upscaled */
+        clock_t t = clock();
+        int ok = hd_build_pack(argv[2], pack_progress);
+        printf("\npack %s in %.1f s\n", ok ? "built" : "FAILED", (double)(clock() - t) / CLOCKS_PER_SEC);
+        return ok ? 0 : 1;
     }
     if (argc >= 4 && !strcmp(argv[1], "--png-roundtrip")) {   /* decoder check: read a PNG, write it back */
         int w, h;

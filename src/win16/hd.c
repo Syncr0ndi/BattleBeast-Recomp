@@ -18,6 +18,7 @@
 #include "win16.h"
 #include "gdi.h"
 #include "../runtime/png_read.h"
+#include "../runtime/lz.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -180,15 +181,28 @@ static Bmp1 *bmp1(uint32_t lin) {
     return b;
 }
 
-/* ---------------------------------------------------------------- HD images (4x art) */
-typedef struct HdImg { int lib, index; volatile int state; int w, h; uint32_t *px; uint32_t used; size_t bytes; } HdImg;
-enum { HD_NONE, HD_QUEUED, HD_READY, HD_MISSING };
+/* ---------------------------------------------------------------- HD art: the pack
+ * hd/pack/<LIBRARY>.pack holds every picture of a library, built once from the PNGs in upscaled/:
+ *   "BBHD" u32 version u32 count, then count entries { u64 offset; u32 packed; u32 size }, data.
+ * A picture's data (LZ-compressed) unpacks to a block that is used as it is:
+ *   u32 w, h, nspans, npix; u32 row[h + 1] (first span of each row); Span sp[nspans]; u32 px[npix]
+ * Only visible pixels are kept (premultiplied ARGB, runs of alpha > 0 per row). A picture is
+ * unpacked when the game loads it (RESLOADRESOURCE), so it's there before it is first drawn;
+ * unpacking runs at memory speed. Pictures not drawn for a while are dropped over the budget and
+ * unpacked again if needed. */
+typedef struct { uint16_t x0, n; uint32_t p; } Span;
+typedef struct HdImg {
+    int lib, index, state; uint32_t used; size_t bytes;
+    uint8_t *blk; int w, h; const uint32_t *row; const Span *sp; const uint32_t *px;
+} HdImg;
+enum { HD_NONE, HD_READY, HD_MISSING };
 #define HIN 16384
 static HdImg *himg[HIN];
-static CRITICAL_SECTION hlock;
-static HANDLE hsem;
-static int hq[4096], hq_head, hq_tail;
-static volatile LONG64 hd_bytes;
+static int64_t hd_bytes;
+static uint64_t st_loads, st_load_us;
+
+typedef struct { uint64_t off; uint32_t packed, size; } PackEnt;
+static struct { HANDLE f; uint32_t count; PackEnt *ent; int tried; } packs[MAXLIB];
 
 static HdImg *himg_get(int lib, int index, int create) {
     uint32_t h = (uint32_t)(lib * 40503 + index) * 2654435761u >> 18;
@@ -203,65 +217,50 @@ static HdImg *himg_get(int lib, int index, int create) {
     }
     return NULL;
 }
-static void hd_path(char *out, size_t n, int lib, int index) {
-    snprintf(out, n, "%s/upscaled/%s/%04d.png", hd.dir, lib_name[lib], index);
-    if (hd.modern_help && !strcmp(lib_name[lib], "HELP.BIN") && index == 56 && enh.enabled && enh.modern_keys) {
-        char t[800]; snprintf(t, sizeof t, "%s/modern_keys/upscaled/%s/%04d.png", hd.dir, lib_name[lib], index);
-        FILE *f = fopen(t, "rb");             /* the relabelled help screen, if kept apart */
-        if (f) { fclose(f); snprintf(out, n, "%s", t); }
-    }
-    const char *ov = getenv("BEAST_HD_OVERLAY");     /* testing: pictures here are used first */
-    if (ov) {
-        char t[800]; snprintf(t, sizeof t, "%s/%s/%04d.png", ov, lib_name[lib], index);
-        FILE *f = fopen(t, "rb");
-        if (f) { fclose(f); snprintf(out, n, "%s", t); }
-    }
+static int pack_open(int lib) {
+    if (packs[lib].tried) return packs[lib].f != NULL;
+    packs[lib].tried = 1;
+    char path[800];
+    snprintf(path, sizeof path, "%s/pack/%s.pack", hd.dir, lib_name[lib]);
+    HANDLE f = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_RANDOM_ACCESS, NULL);
+    if (f == INVALID_HANDLE_VALUE) return 0;
+    uint32_t hdr[3]; DWORD got;
+    if (!ReadFile(f, hdr, sizeof hdr, &got, NULL) || got != sizeof hdr || memcmp(hdr, "BBHD", 4) || hdr[1] != 1) { CloseHandle(f); return 0; }
+    packs[lib].ent = malloc(sizeof(PackEnt) * hdr[2]);
+    if (!ReadFile(f, packs[lib].ent, (DWORD)(sizeof(PackEnt) * hdr[2]), &got, NULL)) { CloseHandle(f); return 0; }
+    packs[lib].count = hdr[2]; packs[lib].f = f;
+    return 1;
 }
-static DWORD WINAPI hd_worker(LPVOID p) {
-    (void)p;
-    for (;;) {
-        WaitForSingleObject(hsem, INFINITE);
-        EnterCriticalSection(&hlock);
-        HdImg *img = NULL;
-        if (hq_head != hq_tail) { int k = hq[hq_head]; hq_head = (hq_head + 1) & 4095; img = himg[k]; }
-        LeaveCriticalSection(&hlock);
-        if (!img) continue;
-        char path[800];
-        hd_path(path, sizeof path, img->lib, img->index);
-        int w, h;
-        uint32_t *px = png_read_argb(path, &w, &h);
-        if (!px) { img->state = HD_MISSING; continue; }
-        for (int i = 0; i < w * h; i++) {          /* premultiply alpha */
-            uint32_t c = px[i], a = c >> 24;
-            if (a == 255) continue;
-            uint32_t r = ((c >> 16) & 255) * a / 255, g = ((c >> 8) & 255) * a / 255, b = (c & 255) * a / 255;
-            px[i] = a << 24 | r << 16 | g << 8 | b;
-        }
-        img->w = w; img->h = h; img->bytes = (size_t)w * h * 4;
-        img->px = px;
-        InterlockedAdd64(&hd_bytes, (LONG64)img->bytes);
-        MemoryBarrier();
-        img->state = HD_READY;
-    }
-    return 0;
+static void img_free(HdImg *e) {
+    if (e->blk) { free(e->blk); hd_bytes -= (int64_t)e->bytes; }
+    e->blk = NULL; e->state = HD_NONE;
 }
-static void hd_request(int lib, int index) {
-    if (!hd.enabled) return;
-    EnterCriticalSection(&hlock);
-    HdImg *img = himg_get(lib, index, 1);
-    if (img && img->state == HD_NONE) {
-        uint32_t h = (uint32_t)(lib * 40503 + index) * 2654435761u >> 18;
-        int k = -1;
-        for (int i = 0; i < HIN; i++) if (himg[(h + i) & (HIN - 1)] == img) { k = (int)((h + i) & (HIN - 1)); break; }
-        if (k >= 0 && ((hq_tail + 1) & 4095) != hq_head) {
-            img->state = HD_QUEUED;
-            hq[hq_tail] = k; hq_tail = (hq_tail + 1) & 4095;
-            ReleaseSemaphore(hsem, 1, NULL);
-        }
-    }
-    LeaveCriticalSection(&hlock);
+/* unpack a picture now (the game is loading it, or drawing one that was dropped) */
+static HdImg *hd_load(int lib, int index) {
+    HdImg *e = himg_get(lib, index, 1);
+    if (!e || e->state == HD_READY || e->state == HD_MISSING) return e;
+    if (!pack_open(lib) || index < 0 || (uint32_t)index >= packs[lib].count || !packs[lib].ent[index].size) { e->state = HD_MISSING; return e; }
+    LARGE_INTEGER t0, t1, fq; QueryPerformanceCounter(&t0);
+    PackEnt pe = packs[lib].ent[index];
+    uint8_t *z = malloc(pe.packed), *blk = malloc(pe.size);
+    OVERLAPPED ov = { 0 }; ov.Offset = (DWORD)pe.off; ov.OffsetHigh = (DWORD)(pe.off >> 32);
+    DWORD got = 0;
+    int ok = z && blk && ReadFile(packs[lib].f, z, pe.packed, &got, &ov) && got == pe.packed && lz_decompress(z, pe.packed, blk, pe.size);
+    free(z);
+    if (!ok) { free(blk); e->state = HD_MISSING; return e; }
+    const uint32_t *hd4 = (const uint32_t *)blk;
+    e->w = (int)hd4[0]; e->h = (int)hd4[1];
+    e->row = hd4 + 4;
+    e->sp = (const Span *)(e->row + e->h + 1);
+    e->px = (const uint32_t *)(e->sp + hd4[2]);
+    e->blk = blk; e->bytes = pe.size; hd_bytes += (int64_t)pe.size;
+    e->state = HD_READY;
+    QueryPerformanceCounter(&t1); QueryPerformanceFrequency(&fq);
+    st_loads++; st_load_us += (uint64_t)((t1.QuadPart - t0.QuadPart) * 1000000 / fq.QuadPart);
+    return e;
 }
-/* keep the decoded art under the memory budget: drop what hasn't been drawn for longest */
+static void hd_request(int lib, int index) { if (hd.enabled) hd_load(lib, index); }
+/* over the memory budget: drop what hasn't been drawn for longest (it unpacks again when needed) */
 static void hd_trim(void) {
     size_t budget = (size_t)hd.cache_mb << 20;
     while ((size_t)hd_bytes > budget) {
@@ -271,12 +270,183 @@ static void hd_trim(void) {
             if (e && e->state == HD_READY && (!old || e->used < old->used)) old = e;
         }
         if (!old || old->used + 2 > tick) break;
-        EnterCriticalSection(&hlock);
-        free(old->px); old->px = NULL;
-        InterlockedAdd64(&hd_bytes, -(LONG64)old->bytes);
-        old->state = HD_NONE;
-        LeaveCriticalSection(&hlock);
+        img_free(old);
     }
+}
+/* the pixel at (x, y) of a picture, 0 where it is transparent */
+static uint32_t img_px(const HdImg *a, int x, int y) {
+    for (uint32_t s = a->row[y]; s < a->row[y + 1]; s++)
+        if ((unsigned)(x - a->sp[s].x0) < a->sp[s].n) return a->px[a->sp[s].p + (x - a->sp[s].x0)];
+    return 0;
+}
+
+/* ---- building the pack (once, from upscaled/) */
+static volatile LONG pb_next, pb_done;
+static int pb_total;
+static struct { int lib; int index; } *pb_list;
+static char (*pb_libs)[16];
+static HANDLE *pb_files;
+static PackEnt **pb_tabs;
+static int64_t *pb_end;
+static CRITICAL_SECTION pb_lock;
+static const char *pb_dir;
+static uint8_t *span_block(const uint32_t *px, int w, int h, size_t *size) {
+    uint32_t nsp = 0, npx = 0;
+    for (int y = 0; y < h; y++) {
+        const uint32_t *r = px + (size_t)y * w;
+        for (int x = 0; x < w;) {
+            if (!(r[x] >> 24)) { x++; continue; }
+            int x0 = x;
+            while (x < w && (r[x] >> 24) && x - x0 < 65535) x++;
+            nsp++; npx += (uint32_t)(x - x0);
+        }
+    }
+    *size = 16 + 4 * ((size_t)h + 1) + sizeof(Span) * nsp + 4 * (size_t)npx;
+    uint8_t *b = malloc(*size);
+    if (!b) return NULL;
+    uint32_t *hd4 = (uint32_t *)b, *row = hd4 + 4;
+    Span *sp = (Span *)(row + h + 1);
+    uint32_t *op = (uint32_t *)(sp + nsp);
+    hd4[0] = (uint32_t)w; hd4[1] = (uint32_t)h; hd4[2] = nsp; hd4[3] = npx;
+    uint32_t si = 0, pi = 0;
+    for (int y = 0; y < h; y++) {
+        row[y] = si;
+        const uint32_t *r = px + (size_t)y * w;
+        for (int x = 0; x < w;) {
+            if (!(r[x] >> 24)) { x++; continue; }
+            int x0 = x;
+            while (x < w && (r[x] >> 24) && x - x0 < 65535) x++;
+            sp[si].x0 = (uint16_t)x0; sp[si].n = (uint16_t)(x - x0); sp[si].p = pi;
+            for (int k = x0; k < x; k++) {           /* premultiplied */
+                uint32_t c = r[k], a = c >> 24;
+                if (a != 255) c = a << 24 | (((c >> 16) & 255) * a / 255) << 16 | (((c >> 8) & 255) * a / 255) << 8 | ((c & 255) * a / 255);
+                op[pi++] = c;
+            }
+            si++;
+        }
+    }
+    row[h] = si;
+    return b;
+}
+static DWORD WINAPI pb_worker(LPVOID arg) {
+    (void)arg;
+    for (;;) {
+        LONG k = InterlockedIncrement(&pb_next) - 1;
+        if (k >= pb_total) return 0;
+        int lib = pb_list[k].lib, index = pb_list[k].index;
+        char path[800];
+        snprintf(path, sizeof path, "%s/upscaled/%s/%04d.png", pb_dir, pb_libs[lib], index);
+        int w, h;
+        uint32_t *px = png_read_argb(path, &w, &h);
+        if (px) {
+            size_t size;
+            uint8_t *blk = span_block(px, w, h, &size);
+            free(px);
+            uint8_t *z = blk ? malloc(lz_bound(size)) : NULL;
+            if (z) {
+                size_t packed = lz_compress(blk, size, z);
+                EnterCriticalSection(&pb_lock);
+                LARGE_INTEGER at; at.QuadPart = pb_end[lib];
+                SetFilePointerEx(pb_files[lib], at, NULL, FILE_BEGIN);
+                DWORD put; WriteFile(pb_files[lib], z, (DWORD)packed, &put, NULL);
+                pb_tabs[lib][index].off = (uint64_t)pb_end[lib]; pb_tabs[lib][index].packed = (uint32_t)packed; pb_tabs[lib][index].size = (uint32_t)size;
+                pb_end[lib] += (int64_t)packed;
+                LeaveCriticalSection(&pb_lock);
+            }
+            free(z); free(blk);
+        }
+        InterlockedIncrement(&pb_done);
+    }
+}
+/* Build hd/pack/ from hd/upscaled/ (every library folder). progress(done, total) is called
+ * from the calling thread about ten times a second. Returns 1 on success. */
+int hd_build_pack(const char *dir, void (*progress)(int done, int total)) {
+    char path[900];
+    snprintf(path, sizeof path, "%s/pack", dir);
+    CreateDirectoryA(path, NULL);
+    int nl = 0, cap = 1 << 14;
+    pb_libs = calloc(MAXLIB, sizeof *pb_libs);
+    pb_list = malloc(sizeof *pb_list * cap);
+    pb_total = 0;
+    int maxidx[MAXLIB] = { 0 };
+    WIN32_FIND_DATAA fd;
+    snprintf(path, sizeof path, "%s/upscaled/*", dir);
+    HANDLE fh = FindFirstFileA(path, &fd);
+    if (fh == INVALID_HANDLE_VALUE) return 0;
+    do {
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == '.' || nl >= MAXLIB) continue;
+        snprintf(pb_libs[nl], 16, "%s", fd.cFileName);
+        char q[900]; snprintf(q, sizeof q, "%s/upscaled/%s/*.png", dir, fd.cFileName);
+        WIN32_FIND_DATAA f2; HANDLE h2 = FindFirstFileA(q, &f2);
+        if (h2 != INVALID_HANDLE_VALUE) {
+            do {
+                int idx = atoi(f2.cFileName);
+                if (idx < 0 || idx >= 16384) continue;
+                if (pb_total == cap) { cap *= 2; pb_list = realloc(pb_list, sizeof *pb_list * cap); }
+                pb_list[pb_total].lib = nl; pb_list[pb_total].index = idx; pb_total++;
+                if (idx + 1 > maxidx[nl]) maxidx[nl] = idx + 1;
+            } while (FindNextFileA(h2, &f2));
+            FindClose(h2);
+        }
+        nl++;
+    } while (FindNextFileA(fh, &fd));
+    FindClose(fh);
+    pb_files = calloc(nl, sizeof *pb_files); pb_tabs = calloc(nl, sizeof *pb_tabs); pb_end = calloc(nl, sizeof *pb_end);
+    for (int l = 0; l < nl; l++) {
+        snprintf(path, sizeof path, "%s/pack/%s.tmp", dir, pb_libs[l]);
+        pb_files[l] = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (pb_files[l] == INVALID_HANDLE_VALUE) return 0;
+        pb_tabs[l] = calloc(maxidx[l] ? maxidx[l] : 1, sizeof(PackEnt));
+        pb_end[l] = 12 + (int64_t)sizeof(PackEnt) * maxidx[l];
+    }
+    InitializeCriticalSection(&pb_lock);
+    pb_dir = dir; pb_next = 0; pb_done = 0;
+    SYSTEM_INFO si; GetSystemInfo(&si);
+    int nt = (int)si.dwNumberOfProcessors;
+    if (nt < 1) nt = 1;
+    if (nt > 16) nt = 16;
+    HANDLE th[16];
+    for (int i = 0; i < nt; i++) th[i] = CreateThread(NULL, 0, pb_worker, NULL, 0, NULL);
+    while (WaitForMultipleObjects((DWORD)nt, th, TRUE, 100) == WAIT_TIMEOUT) if (progress) progress((int)pb_done, pb_total);
+    for (int i = 0; i < nt; i++) CloseHandle(th[i]);
+    if (progress) progress(pb_total, pb_total);
+    int ok = 1;
+    for (int l = 0; l < nl; l++) {
+        uint32_t hdr[3]; memcpy(hdr, "BBHD", 4); hdr[1] = 1; hdr[2] = (uint32_t)maxidx[l];
+        SetFilePointer(pb_files[l], 0, NULL, FILE_BEGIN);
+        DWORD put;
+        ok &= WriteFile(pb_files[l], hdr, sizeof hdr, &put, NULL) && WriteFile(pb_files[l], pb_tabs[l], (DWORD)(sizeof(PackEnt) * maxidx[l]), &put, NULL);
+        CloseHandle(pb_files[l]);
+        char from[900], to[900];
+        snprintf(from, sizeof from, "%s/pack/%s.tmp", dir, pb_libs[l]);
+        snprintf(to, sizeof to, "%s/pack/%s.pack", dir, pb_libs[l]);
+        ok &= MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING) != 0;
+        free(pb_tabs[l]);
+    }
+    DeleteCriticalSection(&pb_lock);
+    free(pb_files); free(pb_tabs); free(pb_end); free(pb_list); free(pb_libs);
+    return ok;
+}
+/* 1 if hd/pack/ is missing or older than the newest picture in hd/upscaled/ */
+int hd_pack_needed(const char *dir) {
+    char path[900];
+    snprintf(path, sizeof path, "%s/pack/BATTLE.BIN.pack", dir);
+    WIN32_FILE_ATTRIBUTE_DATA pa;
+    if (!GetFileAttributesExA(path, GetFileExInfoStandard, &pa)) return 1;
+    snprintf(path, sizeof path, "%s/upscaled/*", dir);
+    WIN32_FIND_DATAA fd; HANDLE fh = FindFirstFileA(path, &fd);
+    if (fh == INVALID_HANDLE_VALUE) return 0;
+    int newer = 0;
+    do {
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == '.') continue;
+        char q[900]; snprintf(q, sizeof q, "%s/upscaled/%s/*.png", dir, fd.cFileName);
+        WIN32_FIND_DATAA f2; HANDLE h2 = FindFirstFileA(q, &f2);
+        if (h2 == INVALID_HANDLE_VALUE) continue;
+        do if (CompareFileTime(&f2.ftLastWriteTime, &pa.ftLastWriteTime) > 0) newer = 1; while (!newer && FindNextFileA(h2, &f2));
+        FindClose(h2);
+    } while (!newer && FindNextFileA(fh, &fd));
+    FindClose(fh);
+    return newer;
 }
 
 /* ---------------------------------------------------------------- library palettes
@@ -376,16 +546,21 @@ static void hook_fill(X86 *c) {                  /* 1:3108 (colour, h, w, y, x, 
             cb_block(i, j, pal_rgb(colour));
         }
 }
-/* the HD art for a bitmap at linear address bl, if known and loaded (wait: block up to ms) */
-static HdImg *art_for(uint32_t bl, const Bmp1 *b, int *lib, int wait_ms) {
+/* the HD art for a bitmap at linear address bl (unpacked now if it isn't in memory) */
+static HdImg *art_for(uint32_t bl, const Bmp1 *b, int *lib) {
     BmpId *id = id_slot(bl);
     if (id->lin != bl || id->fp != b->fp) return NULL;
     *lib = pal_key(id->lib, id->index);
-    HdImg *e = himg_get(id->lib, id->index, 0);
-    if (!e || e->state == HD_NONE) { hd_request(id->lib, id->index); e = himg_get(id->lib, id->index, 0); }
-    for (int t = 0; e && e->state == HD_QUEUED && t < wait_ms; t++) Sleep(1);
+    HdImg *e = hd_load(id->lib, id->index);
     if (e && e->state == HD_READY && e->w == b->w * S4 && e->h == b->h * S4) { e->used = tick; return e; }
     return NULL;
+}
+static inline void over(uint32_t *d, uint32_t sp) {      /* premultiplied "over" */
+    uint32_t a = sp >> 24;
+    if (a == 255) { *d = sp; return; }
+    uint32_t dp = *d, ia = 255 - a;
+    uint32_t rb = ((dp & 0xFF00FF) * ia >> 8) & 0xFF00FF, g = ((dp & 0xFF00) * ia >> 8) & 0xFF00;
+    *d = 0xFF000000u | ((sp & 0xFFFFFF) + rb + g);
 }
 static void hook_blit(X86 *c) {                  /* 1:1EF0 / 1:2848 / 1:1956 */
     int flags = arg16(c, 4), sy = arg16(c, 6), sx = arg16(c, 8), dy = arg16(c, 10), dx = arg16(c, 12);
@@ -398,34 +573,46 @@ static void hook_blit(X86 *c) {                  /* 1:1EF0 / 1:2848 / 1:1956 */
     int mirror = (flags & 0xFF) != 0;
     if (hd_log > 1) fprintf(stderr, "[hd] blit %dx%d dst %d,%d src %d,%d flags %04X bmp %dx%d\n", w, h, dx, dy, sx, sy, flags, b->w, b->h);
     int lib = -1;
-    HdImg *art = art_for(bl, b, &lib, 0);
+    HdImg *art = art_for(bl, b, &lib);
     if (art) st_art++; else st_noart++;
+    /* 1x: the predicted pixels */
     for (int j = 0; j < h; j++) {
         int ty = dy + j, by = sy + j;
         if (ty < 0 || ty >= cb.h || by < 0 || by >= b->h) continue;
         for (int i = 0; i < w; i++) {
             int tx = dx + i, bx = mirror ? b->w - 1 - (sx + i) : sx + i;
             if (tx < 0 || tx >= cb.stride || bx < 0 || bx >= b->w) continue;
-            int k = ty * cb.stride + tx, op = b->op[by * b->w + bx];
-            if (op) cb.m1[k] = b->idx[by * b->w + bx];
-            if (art) {
-                if (op) cb.lib[k] = (int8_t)lib;
-                /* 4x4 block of the art over the buffer (premultiplied "over") */
-                uint32_t *d = cb.px + (size_t)ty * S4 * cb.stride * S4 + (size_t)tx * S4;
-                for (int v = 0; v < S4; v++, d += cb.stride * S4) {
-                    const uint32_t *s = art->px + (size_t)(by * S4 + v) * art->w;
-                    for (int u = 0; u < S4; u++) {
-                        int ax = mirror ? (bx * S4 + (S4 - 1 - u)) : bx * S4 + u;
-                        uint32_t sp = s[ax], a = sp >> 24;
-                        if (a == 255) d[u] = sp;
-                        else if (a) {
-                            uint32_t dp = d[u], ia = 255 - a;
-                            uint32_t rb = ((dp & 0xFF00FF) * ia >> 8) & 0xFF00FF, g = ((dp & 0xFF00) * ia >> 8) & 0xFF00;
-                            d[u] = 0xFF000000u | ((sp & 0xFFFFFF) + rb + g);
-                        }
-                    }
+            int k = ty * cb.stride + tx;
+            if (!b->op[by * b->w + bx]) continue;
+            cb.m1[k] = b->idx[by * b->w + bx];
+            cb.lib[k] = art ? (int8_t)lib : -1;
+            if (!art) cb_block(tx, ty, pal_rgb(b->idx[by * b->w + bx]));
+        }
+    }
+    if (!art) return;
+    /* 4x: the visible spans of the art rows, clipped to the rectangle being drawn */
+    int W4 = cb.stride * S4;
+    int ax0 = mirror ? (b->w - sx - w) * S4 : sx * S4, ax1 = ax0 + w * S4;   /* source columns */
+    if (ax0 < 0) ax0 = 0;
+    if (ax1 > art->w) ax1 = art->w;
+    for (int j = 0; j < h; j++) {
+        int ty = dy + j, by = sy + j;
+        if (ty < 0 || ty >= cb.h || by < 0 || by >= b->h) continue;
+        for (int v = 0; v < S4; v++) {
+            int ay = by * S4 + v;
+            uint32_t *drow = cb.px + (size_t)(ty * S4 + v) * W4;
+            for (uint32_t s = art->row[ay]; s < art->row[ay + 1]; s++) {
+                int x0 = art->sp[s].x0, x1 = x0 + art->sp[s].n;
+                if (x0 < ax0) x0 = ax0;
+                if (x1 > ax1) x1 = ax1;
+                const uint32_t *src = art->px + art->sp[s].p - art->sp[s].x0;
+                for (int ax = x0; ax < x1; ax++) {
+                    /* destination column: dx*4 + offset of ax within the source columns */
+                    int tx4 = mirror ? dx * S4 + ((b->w - sx) * S4 - 1 - ax) : dx * S4 + (ax - sx * S4);
+                    if (tx4 < 0 || tx4 >= W4) continue;
+                    over(drow + tx4, src[ax]);
                 }
-            } else if (op) { cb.lib[k] = -1; cb_block(tx, ty, pal_rgb(b->idx[by * b->w + bx])); }
+            }
         }
     }
 }
@@ -455,7 +642,7 @@ void hd_dib_to_screen(const uint8_t *bits, int dx, int dy, int w, int h, int xs,
     Bmp1 *bm = NULL; HdImg *art = NULL; int alib = -1;
     if (!ours) {
         BmpId *e = id_slot(lin - 20);
-        if (e->lin == lin - 20 && (bm = bmp1(lin - 20)) != NULL && bm->fp == e->fp) art = art_for(lin - 20, bm, &alib, 3000);
+        if (e->lin == lin - 20 && (bm = bmp1(lin - 20)) != NULL && bm->fp == e->fp) art = art_for(lin - 20, bm, &alib);
         else bm = NULL;
         if (hd_log) fprintf(stderr, "[hd] other DIB at %d,%d %dx%d src %d,%d%s%s\n", dx, dy, w, h, xs, top0,
                             bm ? " (a known bitmap)" : "", art ? " with art" : "");
@@ -471,7 +658,14 @@ void hd_dib_to_screen(const uint8_t *bits, int dx, int dy, int w, int h, int xs,
                 put_block(x, y, cb.px + (size_t)sy * S4 * cb.stride * S4 + (size_t)sx * S4, cb.stride * S4, cb.m1[c1], cb.lib[c1]);
             } else if (bm && sx >= 0 && sx < bm->w && sy >= 0 && sy < bm->h) {
                 int r = bm->idx[sy * bm->w + sx];
-                if (art) put_block(x, y, art->px + (size_t)sy * S4 * art->w + (size_t)sx * S4, art->w, r, alib);
+                if (art) {
+                    uint32_t blk4[S4 * S4];
+                    for (int v = 0; v < S4; v++) for (int u = 0; u < S4; u++) {
+                        uint32_t q = img_px(art, sx * S4 + u, sy * S4 + v);
+                        blk4[v * S4 + u] = (q >> 24) == 255 ? q : 0xFF000000u | q;
+                    }
+                    put_block(x, y, blk4, S4, r, alib);
+                }
                 else { ref[k] = (int16_t)r; slib[k] = -1; dirty[k] = 1; }
             } else { ref[k] = -1; slib[k] = -1; dirty[k] = 1; }
         }
@@ -596,11 +790,11 @@ void hd_frame_size(int *w, int *h) { *w = HW; *h = HH; }
 void hd_stats(void) {
     if (!hd.enabled) return;
     fprintf(stderr, "[hd] frames %llu, blits %llu (%llu with art, %llu without), fills %llu; screen pixels HD %.1f%%, "
-                    "fallback %.1f%%; art in memory %lld MB\n",
+                    "fallback %.1f%%; art in memory %lld MB; %llu pictures unpacked in %.0f ms\n",
             (unsigned long long)st_frames, (unsigned long long)st_blits, (unsigned long long)st_art,
             (unsigned long long)st_noart, (unsigned long long)st_fills,
             100.0 * st_hdpx / (double)(st_hdpx + st_fbpx + 1), 100.0 * st_fbpx / (double)(st_hdpx + st_fbpx + 1),
-            (long long)(hd_bytes >> 20));
+            (long long)(hd_bytes >> 20), (unsigned long long)st_loads, st_load_us / 1000.0);
 }
 
 void hd_init(void) {
@@ -611,13 +805,6 @@ void hd_init(void) {
     hs = calloc((size_t)HW * HH, 4);
     out = calloc((size_t)HW * HH, 4);
     for (int i = 0; i < SCREEN_W * SCREEN_H; i++) { ref[i] = -2; slib[i] = -1; dirty[i] = 1; shown[i] = -1; }
-    InitializeCriticalSection(&hlock);
-    hsem = CreateSemaphore(NULL, 0, 1 << 20, NULL);
-    SYSTEM_INFO si; GetSystemInfo(&si);
-    int nt = (int)si.dwNumberOfProcessors - 1;
-    if (nt < 1) nt = 1;
-    if (nt > 6) nt = 6;
-    for (int i = 0; i < nt; i++) CloseHandle(CreateThread(NULL, 0, hd_worker, NULL, 0, NULL));
     win16_add_hook("BEASTR02", 1, 0x13A1, hook_res_open);
     win16_add_hook("BEASTR02", 1, 0x12C5, hook_res_load);
     win16_add_hook("BEASTS02", 1, 0x3712, hook_compose_begin);

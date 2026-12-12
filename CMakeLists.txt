@@ -37,7 +37,7 @@ endif()
 # CPU runtime (no game code)
 add_library(beast_x86 STATIC
   src/runtime/x86.c src/runtime/x86_interp.c src/runtime/x87.c
-  src/runtime/iso9660.c src/runtime/u8file.c src/runtime/png_write.c src/runtime/png_read.c)
+  src/runtime/iso9660.c src/runtime/u8file.c src/runtime/png_write.c src/runtime/png_read.c src/runtime/lz.c)
 target_include_directories(beast_x86 PUBLIC src/runtime)
 
 # Windows 3.1 environment (no game code)

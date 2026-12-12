@@ -111,6 +111,22 @@ static void render_hd(void) {
     cursor_moved = 0;
 }
 
+/* the HD pack is being built: a progress bar (the game hasn't started yet) */
+static void pack_progress(int done, int total) {
+    SDL_Event e;
+    while (SDL_PollEvent(&e)) { }
+    SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
+    SDL_RenderClear(ren);
+    SDL_Rect frame = { 120, 226, 400, 28 }, bar = { 124, 230, total ? (int)(392LL * done / total) : 0, 20 };
+    SDL_SetRenderDrawColor(ren, 90, 90, 90, 255); SDL_RenderDrawRect(ren, &frame);
+    SDL_SetRenderDrawColor(ren, 230, 200, 60, 255); SDL_RenderFillRect(ren, &bar);
+    SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
+    SDL_RenderPresent(ren);
+    char t[96]; snprintf(t, sizeof t, "Battle Beast - preparing HD art %d%%", total ? (int)(100LL * done / total) : 0);
+    SDL_SetWindowTitle(win, t);
+    if (done >= total) SDL_SetWindowTitle(win, TITLE);
+}
+
 static void render(void) {
     if (hd.enabled) { render_hd(); return; }
     const uint8_t *px = g_screen.px;
@@ -499,6 +515,13 @@ int main(int argc, char **argv) {
     SDL_ShowCursor(SDL_DISABLE);     /* the game's cursor is drawn into the frame */
     SDL_StopTextInput();             /* no IME/text events: characters come from TranslateMessage */
     SDL_RenderClear(ren); SDL_RenderPresent(ren);
+    /* HD: build the art pack once (and again after the PNGs change), with a progress bar */
+    if (hd.enabled && hd_pack_needed(hd.dir)) {
+        if (!hd_build_pack(hd.dir, pack_progress)) {
+            fprintf(stderr, "could not build the HD pack in %s: playing without HD art\n", hd.dir);
+            hd.enabled = 0;
+        }
+    }
 
     SDL_AudioSpec want = { 0 }, have;
     want.freq = OUT_RATE; want.format = AUDIO_S16SYS; want.channels = 2; want.samples = 1024;
