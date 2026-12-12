@@ -204,7 +204,10 @@ static int decode1(uint32_t lin, Bmp1 *b) {
         }
     } else {                                      /* raw, bottom row first */
         for (int y = 0; y < h; y++)
-            for (int x = 0; x < w; x++) { b->idx[(h - 1 - y) * w + x] = m[(data + (uint32_t)y * stride + x) & X86_MEM_MASK]; b->op[(h - 1 - y) * w + x] = 1; }
+            for (int x = 0; x < w; x++) {        /* colour 0 is see-through here too */
+                uint8_t v = m[(data + (uint32_t)y * stride + x) & X86_MEM_MASK];
+                b->idx[(h - 1 - y) * w + x] = v; b->op[(h - 1 - y) * w + x] = v != 0;
+            }
     }
     return 1;
 }
@@ -653,7 +656,11 @@ static void hook_blit(X86 *c) {                  /* 1:1EF0 / 1:2848 / 1:1956 */
             if (tx < 0 || tx >= cb.stride || bx < 0 || bx >= b->w) continue;
             int k = ty * cb.stride + tx;
             if (!b->op[by * b->w + bx]) continue;
-            cb.m1[k] = b->idx[by * b->w + bx];
+            int v1 = b->idx[by * b->w + bx];
+            /* a picture without art (text the game renders over a copy of the background): where
+             * it repeats the pixel already there, the art underneath stays */
+            if (!art && cb.m1[k] == v1) continue;
+            cb.m1[k] = (int16_t)v1;
             int painted = orig && orig[by * b->w + bx] != b->idx[by * b->w + bx];
             cb.lib[k] = art && !painted ? (int8_t)lib : -1;
             if (!art || painted) cb_block(tx, ty, pal_rgb(b->idx[by * b->w + bx]));
@@ -738,7 +745,9 @@ void hd_dib_to_screen(const uint8_t *bits, int dx, int dy, int w, int h, int xs,
                     put_block(x, y, blk4, S4, r, alib);
                 }
                 else { ref[k] = (int16_t)r; slib[k] = -1; dirty[k] = 1; }
-            } else { ref[k] = -1; slib[k] = -1; dirty[k] = 1; }
+            }
+            /* any other DIB (a saved copy of the screen put back, say): leave the block as it is;
+             * before the frame is shown, pixels it really changed fall back to the original */
         }
     }
 }
@@ -806,6 +815,10 @@ static const int16_t *lut(int lib) {
 }
 
 /* the frame to show: HD pixels where the prediction holds, the original pixel elsewhere */
+static int same_colour(uint32_t a, uint32_t b) {     /* equal, or a near-duplicate palette entry */
+    int dr = (int)((a >> 16) & 255) - (int)((b >> 16) & 255), dg = (int)((a >> 8) & 255) - (int)((b >> 8) & 255), db = (int)(a & 255) - (int)(b & 255);
+    return dr * dr + dg * dg + db * db <= 3 * 10 * 10;
+}
 static uint32_t last_pal[256];
 static int dx0, dy0, dx1, dy1;                 /* blocks recomputed in the last frame (1x, exclusive) */
 #define TOUCH(x, y) do { if ((x) < dx0) dx0 = (x); if ((y) < dy0) dy0 = (y); if ((x) >= dx1) dx1 = (x) + 1; if ((y) >= dy1) dy1 = (y) + 1; } while (0)
@@ -827,17 +840,23 @@ const uint32_t *hd_frame(void) {
         for (int x = 0; x < SCREEN_W; x++) {
             int i = y * SCREEN_W + x, v = g[y * g_screen.pitch + x];
             uint32_t *d = out + (size_t)y * S4 * HW + (size_t)x * S4;
-            if (ref[i] != v || slib[i] < 0) {           /* from the palette */
-                if (ref[i] != v) { st_fbpx++; ref[i] = -2; slib[i] = -1; } else st_hdpx++;
+            /* the same colour under another palette index counts as unchanged (the game copies
+             * screen areas through memory bitmaps, e.g. to draw text, and the indices can move) */
+            if (ref[i] >= 0 && ref[i] != v && same_colour(g_syspal[ref[i]], g_syspal[v])) ref[i] = (int16_t)v;
+            /* the screen differs from what the block shows: the original pixel, for as long as it
+             * differs (the block keeps its art: when the screen matches it again, it shows again) */
+            int fb = ref[i] != v;
+            if (fb || slib[i] < 0) {                    /* from the palette */
+                if (fb) st_fbpx++; else st_hdpx++;
                 if (!pal_changed && !dirty[i] && shown[i] == v) continue;
-                uint32_t col = (hd_debug && ref[i] == -2) ? 0xFFFF00FFu : pal_rgb(v);
+                uint32_t col = (hd_debug && fb) ? 0xFFFF00FFu : pal_rgb(v);
                 TOUCH(x, y);
                 for (int q = 0; q < S4; q++, d += HW) for (int u = 0; u < S4; u++) d[u] = col;
                 shown[i] = (int16_t)v; dirty[i] = 0;
                 continue;
             }
             st_hdpx++;
-            if (!pal_changed && !dirty[i]) continue;
+            if (!pal_changed && !dirty[i] && shown[i] < 0) continue;
             dirty[i] = 0; shown[i] = -1;
             TOUCH(x, y);
             int lib = slib[i];
@@ -860,6 +879,14 @@ void hd_frame_size(int *w, int *h) { *w = HW; *h = HH; }
 
 void hd_stats(void) {
     if (!hd.enabled) return;
+    if (getenv("BEAST_HD_PEEK")) {               /* x0 y0 x1 y1: why pixels there fall back */
+        int x0, y0, x1, y1;
+        if (sscanf(getenv("BEAST_HD_PEEK"), "%d %d %d %d", &x0, &y0, &x1, &y1) == 4)
+            for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) {
+                int i = y * SCREEN_W + x, v = g_screen.px[y * g_screen.pitch + x];
+                fprintf(stderr, "[hd] peek %d,%d screen %d (%06X) ref %d (%06X) slib %d\n", x, y, v, g_syspal[v], ref[i], ref[i] >= 0 ? g_syspal[ref[i]] : 0, slib[i]);
+            }
+    }
     fprintf(stderr, "[hd] frames %llu, blits %llu (%llu with art, %llu without), fills %llu; screen pixels HD %.1f%%, "
                     "fallback %.1f%%; art in memory %lld MB; %llu pictures unpacked in %.0f ms\n",
             (unsigned long long)st_frames, (unsigned long long)st_blits, (unsigned long long)st_art,
